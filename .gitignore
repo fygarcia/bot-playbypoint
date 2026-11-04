@@ -1,0 +1,16 @@
+# secrets
+.env
+*.env
+!.env.example
+# runtime artifacts
+screenshots/
+captures/
+logs/
+state/
+run/
+explore/
+# python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/

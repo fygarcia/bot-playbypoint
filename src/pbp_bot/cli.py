@@ -8,7 +8,7 @@ import time
 from datetime import date, datetime, timedelta
 
 from .config import load_config
-from .flow import ALREADY, BOOKED, DRY_RUN_OK, RETRYABLE, attempt, run_tag
+from .flow import ALREADY, BOOKED, DRY_RUN_OK, RETRYABLE, UNVERIFIED, attempt, run_tag
 from .idempotency import LocalState
 from .notifier import make_notifier
 from .schedule import ET, PROGRAMS, now_et, plan_for, program_for_target
@@ -83,7 +83,7 @@ def main(argv=None) -> int:
             break
         time.sleep(args.retry_seconds)
 
-    if res.status == BOOKED:
+    if res.status in (BOOKED, UNVERIFIED):  # unverified also recorded so we never re-book that date
         state.mark_booked(program.key, target.isoformat(), f"{now_et():%Y-%m-%d %H:%M} ET total={res.total}")
     line = (f"RESULT {res.status} mode={mode} program={program.key} target={target} "
             f"total={res.total} attempts={n} detail={res.detail} screenshot={res.screenshot}")

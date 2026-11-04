@@ -33,6 +33,8 @@ ACTIVE = f"{MODAL} .TabStepperItem.active"
 # Outcome codes
 BOOKED, DRY_RUN_OK, ALREADY, NOT_OPEN, FULL, UNSAFE, ERROR = (
     "BOOKED", "DRY_RUN_OK", "ALREADY_BOOKED", "NOT_OPEN_YET", "FULL", "ABORT_UNSAFE", "ERROR")
+# Once CONFIRM has been clicked we never retry (avoids double booking), even on errors.
+UNVERIFIED = "CONFIRM_CLICKED_UNVERIFIED"
 RETRYABLE = {NOT_OPEN, ERROR}
 
 
@@ -234,7 +236,10 @@ def attempt(cfg: Config, program: Program, target: date, *, dry_run: bool, captu
                         res = _confirm(page, program, target, rec, shown)
         except Exception as e:
             log.exception("attempt failed")
-            res = Result(ERROR, f"{type(e).__name__}: {str(e)[:300]}", res.total)
+            if getattr(page, "_pbp_confirm_clicked", False):
+                res = Result(UNVERIFIED, f"error after CONFIRM: {type(e).__name__}", res.total)
+            else:
+                res = Result(ERROR, f"{type(e).__name__}: {str(e)[:300]}", res.total)
         rec.step(page, f"end-{res.status}")
         res.screenshot = rec.final(page, res.status)
         browser.close()
@@ -245,6 +250,7 @@ def _confirm(page: Page, program: Program, target: date, rec: Recorder, total: s
     btn = page.locator(f"{ACTIVE} .TabStepperItemFooter .ui.button.primary").filter(has_text="Confirm")
     if "disabled" in (btn.first.get_attribute("class") or ""):
         return Result(UNSAFE, "Confirm button disabled", total)
+    page._pbp_confirm_clicked = True  # set BEFORE clicking: any later failure is non-retryable
     btn.first.click()  # <-- the only real booking action in the codebase
     page.wait_for_timeout(6000)
     rec.step(page, "after-confirm")
@@ -252,7 +258,7 @@ def _confirm(page: Page, program: Program, target: date, rec: Recorder, total: s
     props = open_modal(page, program, rec)
     if already_booked_on_site(props, target.isoformat()):
         return Result(BOOKED, f"confirmed and verified for {target.isoformat()}", total)
-    return Result(ERROR, "clicked CONFIRM but booking not visible afterwards - check manually", total)
+    return Result(UNVERIFIED, "clicked CONFIRM but booking not visible afterwards - check manually", total)
 
 
 def run_tag(program: Program, target: date) -> str:

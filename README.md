@@ -11,16 +11,22 @@ Books **free** PlayByPoint open-play sessions automatically, the moment they ope
 
 > Using an AI coding agent (Claude Code, Codex, Cursor...)? Point it at **AGENTS.md**.
 
+> **Disclaimer.** This is an unofficial personal automation. It is not affiliated with,
+> endorsed by or supported by PlayByPoint or any club. Use it at your own risk and follow
+> your club's and PlayByPoint's terms of use and booking rules. By default it only ever
+> confirms bookings whose total is exactly **$0.00**; it never pays, never joins waitlists
+> and never cancels. You are responsible for every booking made with your account.
+
 ## Quick start
 
 **macOS / Linux**
 ```bash
-git clone https://github.com/<owner>/bot-playbypoint.git && cd bot-playbypoint
+git clone https://github.com/fygarcia/bot-playbypoint.git && cd bot-playbypoint
 ./setup.sh
 ```
 **Windows (PowerShell)**
 ```powershell
-git clone https://github.com/<owner>/bot-playbypoint.git; cd bot-playbypoint
+git clone https://github.com/fygarcia/bot-playbypoint.git; cd bot-playbypoint
 powershell -ExecutionPolicy Bypass -File .\setup.ps1
 ```
 The setup installs `uv`, Python packages and Chromium, then walks you through:
@@ -72,6 +78,9 @@ uv run pytest -q
 Code: `src/pbp_bot/` - `flow.py` (browser steps, the only CONFIRM click), `guards.py`,
 `idempotency.py`, `schedule.py`, `config.py`, `credentials.py`, `commands/`, `scheduler/`,
 `reporting/`. Specs: `SPEC.md`, `PLAN.md`, `STEPS.md`.
+
+## License
+MIT - see [LICENSE](LICENSE). Provided as is, without warranty.
 
 ## Rollback / stop
 - Stop: `uv run pbp-bot schedule remove`.

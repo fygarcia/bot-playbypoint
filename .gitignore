@@ -1,6 +1,7 @@
 # secrets
 .env
 *.env
+.env.*
 !.env.example
 # runtime artifacts
 screenshots/
@@ -20,4 +21,5 @@ config.toml
 STATUS.md
 status.html
 *.tmp
-state/
+*.task.xml
+*.bundle

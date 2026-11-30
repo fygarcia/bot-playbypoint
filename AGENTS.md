@@ -20,7 +20,9 @@ acting. Humans: see README.md.
    really books. Only the OS scheduler should run it in booking mode.
 4. Never commit `config.toml`, `.env`, `logs/`, `state/`, `screenshots/`, `captures/`
    (all gitignored). They contain personal data.
-5. Do not change `RESULT <STATUS> mode= program= target= total= attempts=` log lines;
+5. Respect the club: this is an unofficial tool. Do not add features that bypass booking
+   limits, CAPTCHAs or the site's terms, and do not increase the request rate.
+6. Do not change `RESULT <STATUS> mode= program= target= total= attempts=` log lines;
    monitors parse them (a test locks the format).
 
 ## 1. Prerequisites
@@ -34,7 +36,7 @@ acting. Humans: see README.md.
 ## 2. Install
 
 ```bash
-git clone https://github.com/<owner>/bot-playbypoint.git
+git clone https://github.com/fygarcia/bot-playbypoint.git
 cd bot-playbypoint
 ```
 - **macOS / Linux:** `./setup.sh --install-only`

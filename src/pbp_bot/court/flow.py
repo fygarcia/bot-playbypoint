@@ -34,6 +34,11 @@ log = logging.getLogger("pbp")
 NO_COURT = "NO_COURT"          # none of the preferred courts is offered for the slot
 WIDGET_TEXT = "Select date and time"
 TYPES = {"clay", "hard", "pickleball"}  # 'Select Type' toggles seen at Lotus
+PAUSE_FACTOR = 1.0  # scales every fixed pause (tests on the offline mock page use less)
+
+
+def _pause(page: Page, ms: int) -> None:
+    page.wait_for_timeout(int(ms * PAUSE_FACTOR))
 
 # JS: list every visible button-like element with its text (incl. ::before/::after
 # content, e.g. the waitlist ' +'), state and a style signature; tag each one with
@@ -76,7 +81,8 @@ _SMART = r"""() => {
     if (input || /checkbox/.test(box.className || '')) break;
   }
   const host = box || lab.parentElement;
-  host.setAttribute('data-pbp-smart', '1');
+  lab.setAttribute('data-pbp-smart', '1');                 // first try: click the label text
+  if (input) input.setAttribute('data-pbp-smart-input', '1'); // fallback: the box itself
   let checked = null;
   if (input) checked = !!input.checked;
   else if (host.getAttribute('aria-checked')) checked = host.getAttribute('aria-checked') === 'true';
@@ -87,8 +93,8 @@ _SMART = r"""() => {
 
 # JS: in the open 'Select a Players' modal, tag the 'Add' button of the 'Guest Player' row.
 _GUEST_ADD = r"""() => {
-  const rows = Array.from(document.querySelectorAll('*')).filter(e =>
-      e.children.length === 0 && (e.textContent || '').trim() === 'Guest Player');
+  const rows = Array.from(document.querySelectorAll('*')).filter(e => e.children.length === 0 &&
+      (e.textContent || '').trim() === 'Guest Player' && e.getClientRects().length);
   for (const r of rows) {
     let box = r;
     for (let k = 0; k < 6 && box; k++, box = box.parentElement) {
@@ -104,15 +110,16 @@ _GUEST_ADD = r"""() => {
 # The icon has no accessible name: take an element whose class looks like an edit/pencil
 # icon, else the first empty clickable that is not the trash/delete button.
 _GUEST_PENCIL = r"""() => {
-  const leaves = Array.from(document.querySelectorAll('*')).filter(e =>
-      e.children.length === 0 && (e.textContent || '').trim() === 'Guest Player');
+  const leaves = Array.from(document.querySelectorAll('*')).filter(e => e.children.length === 0 &&
+      (e.textContent || '').trim() === 'Guest Player' && e.getClientRects().length);
   const bad = /trash|delete|remove|danger|red/i;
   for (const leaf of leaves) {
     let row = leaf;
     for (let k = 0; k < 5 && row; k++, row = row.parentElement) {
+      if ((row.textContent || '').length > 200) break;   // climbed past the player row
       if (!/\(Guest\)/.test(row.textContent || '')) continue;
       const cands = Array.from(row.querySelectorAll('i, svg, button, [role="button"], span, a'))
-        .filter(e => !(e.textContent || '').trim() && !bad.test((e.getAttribute('class') || '') +
+        .filter(e => !(e.textContent || '').trim() && (e.offsetWidth || e.getBoundingClientRect().width) && !bad.test((e.getAttribute('class') || '') +
                      ' ' + (e.getAttribute('aria-label') || '') + ' ' + (e.parentElement?.getAttribute('class') || '')));
       const pick = cands.find(e => /pencil|edit|pen\b/i.test(e.getAttribute('class') || '')) || cands[0];
       if (pick) { pick.setAttribute('data-pbp-pencil', '1'); return pick.getAttribute('class') || pick.tagName; }
@@ -140,7 +147,7 @@ class Widget:
                         return
                 except Exception:  # a frame detached while we looked
                     continue
-            self.page.wait_for_timeout(1000)
+            _pause(self.page, 1000)
             waited += 1000
         raise RuntimeError(f"booking widget ('{WIDGET_TEXT}') not found")
 
@@ -152,7 +159,7 @@ class Widget:
 
     def click_btn(self, b: dict, pause_ms: int = 900) -> None:
         self.scope.locator(f"[data-pbp-btn='{b['i']}']").first.click()
-        self.page.wait_for_timeout(pause_ms)
+        _pause(self.page, pause_ms)
 
     def find(self, pred) -> list[dict]:
         return [b for b in self.buttons() if pred(b)]
@@ -165,7 +172,7 @@ class Widget:
                 if not found:
                     raise RuntimeError(f"{what} not found on the booking page")
                 return found
-            self.page.wait_for_timeout(500)
+            _pause(self.page, 500)
             waited += 500
 
 
@@ -183,7 +190,7 @@ def dismiss_welcome(page: Page) -> None:
         btn = page.get_by_role("button", name=re.compile(r"^\s*maybe later\s*$", re.I))
         if btn.count() and btn.first.is_visible():
             btn.first.click()
-            page.wait_for_timeout(600)
+            _pause(page, 600)
             log.info("dismissed the 'Maybe later' dialog")
     except Exception as e:  # cosmetic; never fail a booking on it
         log.debug("maybe-later check skipped: %s", e)
@@ -195,7 +202,7 @@ def already_booked(page: Page, prof, target: date) -> bool:
     url = prof.bookings_url()
     try:
         page.goto(url, wait_until="domcontentloaded")
-        page.wait_for_timeout(4000)  # the bookings list renders client-side
+        _pause(page, 4000)  # the bookings list renders client-side
         text = " ".join(P.norm(fr.locator("body").inner_text()) for fr in page.frames
                         if not fr.is_detached())
     except Exception as e:
@@ -264,10 +271,10 @@ def select_date_time_court(w: Widget, prof, target: date) -> tuple[str | None, s
     if not P.has_time_selected(w.text(), c.start, c.end):
         return UNSAFE, f"time selection changed after choosing {chosen}", chosen
     w.rec.step(w.page, "court-selected")
-    nxt = w.wait_for(_is_next, "NEXT button")
-    if nxt[0]["disabled"]:
+    nxt = w.wait_for(_is_next, "NEXT button")[-1]
+    if nxt["disabled"]:
         return UNSAFE, "NEXT disabled after date/time/court", chosen
-    w.click_btn(nxt[0], 1500)
+    w.click_btn(nxt, 1500)
     return None, "", chosen
 
 
@@ -286,14 +293,14 @@ def select_players(w: Widget, prof) -> str | None:
         if not w.scope.evaluate(_GUEST_ADD):
             return "'Guest Player' Add button not found in the players modal"
         w.scope.locator("[data-pbp-guest-add='1']").first.click()
-        w.page.wait_for_timeout(1200)
+        _pause(w.page, 1200)
         w.rec.step(w.page, "guest-added")
         icon = w.scope.evaluate(_GUEST_PENCIL)
         if not icon:
             return "edit (pencil) icon for 'Guest Player' not found"
         log.info("guest row edit icon: %s", icon)
         w.scope.locator("[data-pbp-pencil='1']").first.click()
-        w.page.wait_for_timeout(800)
+        _pause(w.page, 800)
         box = w.scope.locator("input")
         target_input = None
         for i in range(box.count()):
@@ -311,10 +318,11 @@ def select_players(w: Widget, prof) -> str | None:
     text = w.text()
     if re.search(r"please fill in", text, re.I):
         return "page still says 'Please fill in ...' after adding players"
-    nxt = w.wait_for(_is_next, "NEXT button")
-    if nxt[0]["disabled"]:
+    # The current step's NEXT is the last one on the page (earlier steps sit above it).
+    nxt = w.wait_for(_is_next, "NEXT button")[-1]
+    if nxt["disabled"]:
         return "NEXT disabled after players selection"
-    w.click_btn(nxt[0], 1500)
+    w.click_btn(nxt, 1500)
     return None
 
 
@@ -323,14 +331,18 @@ def prepare_checkout(w: Widget, prof, target: date) -> tuple[bool, str, str | No
     """Uncheck Smart Selection and run every pre-BOOK check. Returns (ok, why, total)."""
     c, cfg = prof.court, prof.cfg
     w.scope.get_by_text("Playing Time", exact=False).first.wait_for(timeout=20_000)
-    w.page.wait_for_timeout(800)
+    _pause(w.page, 800)
     smart = w.scope.evaluate(_SMART)
     if smart is None:
         log.info("no 'Next Available Court' option on checkout")
     else:
-        if smart["checked"] is not False:
-            w.scope.locator("[data-pbp-smart='1']").first.click()
-            w.page.wait_for_timeout(1000)
+        for sel in ("[data-pbp-smart='1']", "[data-pbp-smart-input='1']"):
+            if smart is None or smart["checked"] is False:
+                break
+            loc = w.scope.locator(sel)
+            if loc.count():
+                loc.first.click(force=True)  # the real input may be visually hidden (Semantic UI)
+                _pause(w.page, 1000)
             smart = w.scope.evaluate(_SMART)
         if smart is None or smart["checked"] is not False:
             return False, "could not confirm 'Smart Selection | Next Available Court' is unchecked", None

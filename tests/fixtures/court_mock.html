@@ -1,0 +1,118 @@
+<!doctype html>
+<!-- Offline imitation of the PlayByPoint court booking widget (Lotus walkthrough, Nov 29 2026).
+     Used only by tests/test_court_flow_mock.py. Query: ?price=12.50 adds a paid line,
+     ?courts=2,4 limits listed courts, ?nosmart hides the smart-selection checkbox. -->
+<html><head><style>
+  button { text-transform: uppercase; background: rgb(255,255,255); color: rgb(51,51,51); border: 1px solid rgb(200,200,200); }
+  button.sel { background: rgb(114,150,194); color: rgb(255,255,255); }
+  button.wait { color: rgb(233,84,96); border-color: rgb(233,84,96); }
+  .hidden { display: none; }
+  i.pencil { display: inline-block; width: 16px; height: 16px; cursor: pointer; }
+  i.pencil::before { content: '\270E'; }
+  button.trash { width: 20px; height: 20px; }
+  footer a { margin: 4px; }
+</style></head><body>
+<div id="w">
+  <h3>Select date and time</h3>
+  <div id="dates"></div>
+  <div>Select Type</div><div id="types"></div>
+  <div>Select Time</div><div id="slots"></div>
+  <div>Select Detail</div><div id="courts"></div>
+  <div id="tsel"></div>
+  <button id="next1" class="disabled" disabled>NEXT &rarr;</button>
+  <div id="step2" class="hidden">
+    <h3>Players selection</h3><div>Number of Players</div>
+    <button class="np">1</button><button class="np">2</button><button class="np">3</button><button class="np sel">4</button>
+    <div id="plist"></div><div id="warn"></div>
+    <button id="next2" disabled class="disabled">NEXT</button>
+  </div>
+  <div id="modal" class="hidden" role="dialog"><h4>Select a Players</h4><input placeholder="Search for Players">
+    <div>Guest Users</div><div class="grow"><span>Guest Player</span><button id="gadd">Add</button></div></div>
+  <div id="step3" class="hidden">
+    <h3>Checkout</h3><div>Summary</div>
+    <div id="summary"></div>
+    <div class="ui checkbox checked" id="smartbox"><input type="checkbox" checked id="smart"><label for="smart">Smart Selection | Next Available Court</label></div>
+    <button>ADD SERVICE</button>
+    <div id="prices"></div>
+    <button>Promo code</button>
+    <button id="book">BOOK</button>
+  </div>
+  <div id="done" class="hidden"><h2>Booking Confirmation</h2><div id="conf"></div></div>
+</div>
+<footer><a href="#">Programs</a><a href="#" role="button">Book</a></footer>
+<script>
+const q = new URLSearchParams(location.search);
+const today = new Date(2026, 10, 29);   // Sun Nov 29 2026: strip = Nov 29 .. Dec 3
+const D = ['SUN','MON','TUE','WED','THU','FRI','SAT'];
+let date = null, type = null, slots = [], court = null, players = 4, guests = [];
+window.booked = false;
+const mk = (txt, cls, on) => { const b = document.createElement('button'); b.textContent = txt; if (cls) b.className = cls; b.onclick = on; return b; };
+for (let i = 0; i < 5; i++) {
+  const d = new Date(today); d.setDate(d.getDate() + i);
+  const b = mk(D[d.getDay()] + ' ' + String(d.getDate()).padStart(2, '0'), i ? '' : 'sel', () => {
+    date = d; document.querySelectorAll('#dates button').forEach(x => x.className = ''); b.className = 'sel'; });
+  document.getElementById('dates').appendChild(b);
+}
+['Clay', 'Hard', 'Pickleball'].forEach(t => document.getElementById('types').appendChild(mk(t, '', (e) => {
+  type = t; document.querySelectorAll('#types button').forEach(x => x.className = ''); e.target.className = 'sel'; render(); })));
+const SLOTS = ['4:30-5PM', '5-5:30PM', '5:30-6PM', '6-6:30PM +', '6:30-7PM +'];
+function fmt(m) { const h = Math.floor(m / 60), mm = m % 60; return ((h % 12) || 12) + ':' + String(mm).padStart(2, '0') + ' ' + (h >= 12 ? 'PM' : 'AM'); }
+function render() {
+  const s = document.getElementById('slots'); s.innerHTML = '';
+  if (type !== 'Pickleball') return;
+  SLOTS.forEach((lb, i) => s.appendChild(mk(lb, lb.endsWith('+') ? 'wait' : (slots.includes(i) ? 'sel' : ''), () => {
+    if (lb.endsWith('+')) { window.clickedWaitlist = true; return; }
+    slots = slots.includes(i) ? slots.filter(x => x !== i) : [...slots, i].sort(); render(); })));
+  const c = document.getElementById('courts'); c.innerHTML = '';
+  if (slots.length) {
+    const list = (q.get('courts') || '2,1,3,4').split(',');
+    if (court === null) court = 'Pickleball ' + list[0];
+    list.forEach(n => c.appendChild(mk('Pickleball ' + n, court === 'Pickleball ' + n ? 'sel' : '', () => { court = 'Pickleball ' + n; render(); })));
+    const st = 17 * 60 - 30 + 30 * slots[0], en = st + 30 * slots.length;
+    document.getElementById('tsel').textContent = 'Time Selected: ' + fmt(st) + ' - ' + fmt(en);
+    const n1 = document.getElementById('next1'); n1.disabled = false; n1.className = '';
+  }
+}
+document.getElementById('next1').onclick = () => { document.getElementById('step2').classList.remove('hidden'); renderPlayers(); };
+document.querySelectorAll('.np').forEach(b => b.onclick = () => {
+  players = +b.textContent; document.querySelectorAll('.np').forEach(x => x.className = 'np'); b.className = 'np sel'; renderPlayers(); });
+function renderPlayers() {
+  const l = document.getElementById('plist'); l.innerHTML = '<div class="row"><span>Account Holder</span></div>';
+  guests.forEach((g, i) => {
+    const row = document.createElement('div'); row.className = 'row';
+    if (g.editing) {
+      row.innerHTML = '<input value="' + g.name + '"><button class="save">Save</button><span>(Guest)</span><button class="trash red"></button>';
+      row.querySelector('.save').onclick = () => { g.name = row.querySelector('input').value; g.editing = false; renderPlayers(); };
+    } else {
+      row.innerHTML = '<span>' + g.name + '</span> <span>(Guest)</span><i class="pencil icon"></i><button class="trash red"></button>';
+      row.querySelector('.pencil').onclick = () => { g.editing = true; renderPlayers(); };
+    }
+    l.appendChild(row);
+  });
+  for (let k = 1 + guests.length; k < players; k++) l.appendChild(mk('+ ADD PLAYERS', '', () => document.getElementById('modal').classList.remove('hidden')));
+  const unnamed = guests.some(g => g.name === 'Guest Player' || g.editing);
+  document.getElementById('warn').textContent = unnamed ? 'Please fill in the guest name' : (1 + guests.length < players ? 'Please fill in all Players' : '');
+  const n2 = document.getElementById('next2'); const ok = !unnamed && 1 + guests.length === players;
+  n2.disabled = !ok; n2.className = ok ? '' : 'disabled';
+}
+document.getElementById('gadd').onclick = () => { guests.push({name: 'Guest Player'}); document.getElementById('modal').classList.add('hidden'); renderPlayers(); };
+document.getElementById('next2').onclick = () => {
+  document.getElementById('step3').classList.remove('hidden');
+  const st = 17 * 60 - 30 + 30 * slots[0], en = st + 30 * slots.length;
+  document.getElementById('summary').textContent = 'Details: Lotus Racquet Center, Pickleball Time: ' +
+    ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'][date.getDay()] + ', ' +
+    ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][date.getMonth()] + ' ' +
+    String(date.getDate()).padStart(2, '0') + ', ' + fmt(st) + ' - ' + fmt(en) + ' Playing Time: 1 hour';
+  const p = q.get('price') || '0.00';
+  document.getElementById('prices').innerHTML = 'Account Holder Total: $ 0.00 payment details ' +
+    guests.map(g => g.name + ' Total: $ 0.00 payment details').join(' ') + ' Name Price Tax Total Court $' + p + ' $0.00 $ ' + p;
+  if (q.has('nosmart')) document.getElementById('smartbox').remove();
+};
+document.getElementById('smart').onchange = (e) => {
+  document.getElementById('smartbox').className = 'ui checkbox' + (e.target.checked ? ' checked' : ''); };
+document.getElementById('book').onclick = () => {
+  window.booked = true; window.bookedCourt = court; window.smartAtBook = document.getElementById('smart')?.checked;
+  document.getElementById('done').classList.remove('hidden');
+  document.getElementById('conf').textContent = 'Wednesday, Dec 02, 2026 05:00 PM - 06:00 PM ' + court + ', Pickleball Booked Confirmation Number RESTEST123';
+};
+</script></body></html>

@@ -136,3 +136,9 @@ def test_court_selection_ok():
     assert P.court_selection_ok(two_b, two_a, "PICKLEBALL 1")
     assert not P.court_selection_ok(two_b, two_b, "PICKLEBALL 1")
     assert P.court_selection_ok([("PICKLEBALL 3", "x")], [("PICKLEBALL 3", "x")], "Pickleball 3")
+
+
+def test_checkout_court_mentions():
+    text = "PICKLEBALL 2 PICKLEBALL 1 Time Selected ... Checkout Summary Details: Lotus, Pickleball 1 Total $0.00"
+    assert P.courts_mentioned(P.checkout_section(text), "Pickleball") == {"pickleball 1"}
+    assert P.courts_mentioned("Details: Lotus Racquet Center, Pickleball", "Pickleball") == set()

@@ -41,12 +41,13 @@ def build_spec(cfg: Config, uv_path: str | None = None) -> ScheduleSpec:
         cmd += ["--config", str(cfg.config_path)]
     # One OS scheduler entry serves every profile, so they must share the start time
     # (each profile still has its own weekdays / days_ahead / retry window).
-    times = {p.cfg.booking_time for p in cfg.enabled_profiles()} | {cfg.booking_time}
+    # Only profiles that really run count (a court-only config may ignore [booking]).
+    times = {p.cfg.booking_time for p in cfg.enabled_profiles()} or {cfg.booking_time}
     if len(times) > 1:
         raise SystemExit(f"profiles use different booking_time values ({', '.join(sorted(times))}); "
                          "the built-in scheduler needs one time. Use the same booking_time, or run "
                          "`pbp-bot run --profile NAME` from your own scheduler per profile.")
-    t = parse_hhmm(cfg.booking_time, "booking_time")
+    t = parse_hhmm(next(iter(times)), "booking_time")
     return ScheduleSpec(name=cfg.task_name, command=cmd, workdir=PROJECT_DIR,
                         log_path=(cfg.logs / "scheduler.out").resolve(), club_tz=cfg.timezone,
                         hour=t.hour, minute=t.minute, club_weekdays=run_weekdays(cfg))

@@ -293,3 +293,16 @@ def court_selection_ok(before: list[tuple[str, str]], after: list[tuple[str, str
     if other is None or chosen not in a or chosen not in b or other not in b:
         return False
     return a[chosen] != a[other] and a[chosen] == b[other] and a[other] == b[chosen]
+
+
+def checkout_section(text: str) -> str:
+    """The checkout part of the widget text: everything after the last 'Summary' heading
+    (earlier steps, e.g. the court buttons, sit above it)."""
+    t = norm(text)
+    i = t.lower().rfind("summary")
+    return t[i:] if i >= 0 else t
+
+
+def courts_mentioned(text: str, sport: str) -> set[str]:
+    """{'pickleball 1', ...} named in a text, e.g. 'Details: ..., Pickleball 1'."""
+    return {f"{sport.lower()} {n}" for n in re.findall(rf"\b{re.escape(sport)}\s+(\d+)\b", norm(text), re.I)}

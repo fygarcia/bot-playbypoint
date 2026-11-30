@@ -98,11 +98,12 @@ function renderPlayers() {
 document.getElementById('gadd').onclick = () => { guests.push({name: 'Guest Player'}); document.getElementById('modal').classList.add('hidden'); renderPlayers(); };
 document.getElementById('next2').onclick = () => {
   document.getElementById('step3').classList.remove('hidden');
+  if (q.has('wrongcourt')) court = 'Pickleball 4';   // simulate the page swapping the court
   const st = 17 * 60 - 30 + 30 * slots[0], en = st + 30 * slots.length;
   document.getElementById('summary').textContent = 'Details: Lotus Racquet Center, Pickleball Time: ' +
     ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'][date.getDay()] + ', ' +
     ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][date.getMonth()] + ' ' +
-    String(date.getDate()).padStart(2, '0') + ', ' + fmt(st) + ' - ' + fmt(en) + ' Playing Time: 1 hour';
+    String(date.getDate()).padStart(2, '0') + ', ' + fmt(st) + ' - ' + fmt(en) + ' Playing Time: 1 hour' + (q.has('namecourt') ? ' Court: ' + court : '');
   const p = q.get('price') || '0.00';
   document.getElementById('prices').innerHTML = 'Account Holder Total: $ 0.00 payment details ' +
     guests.map(g => g.name + ' Total: $ 0.00 payment details').join(' ') + ' Name Price Tax Total Court $' + p + ' $0.00 $ ' + p;

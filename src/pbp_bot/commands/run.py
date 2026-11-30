@@ -123,7 +123,10 @@ def cmd_run(args) -> int:
     for plan in plans:
         prof = plan.profile
         msg = ""
-        if not prof.has_credentials():
+        if not prof.enabled and not args.dry_run:
+            # A disabled profile may be tested with --dry-run, never booked.
+            msg = f"profile {prof.name} is disabled (enabled = false); only --dry-run is allowed"
+        elif not prof.has_credentials():
             msg = (f"profile {prof.name}: login email or password missing "
                    f"(env {prof.email_env} / {prof.password_env}, or keychain)")
         elif prof.kind == "open_play" and not prof.cfg.player_name:

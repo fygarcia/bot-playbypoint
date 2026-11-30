@@ -327,8 +327,13 @@ def select_players(w: Widget, prof) -> str | None:
 
 
 # --------------------------------------------------------------------------- step 3
-def prepare_checkout(w: Widget, prof, target: date) -> tuple[bool, str, str | None]:
-    """Uncheck Smart Selection and run every pre-BOOK check. Returns (ok, why, total)."""
+def prepare_checkout(w: Widget, prof, target: date, court: str) -> tuple[bool, str, str | None]:
+    """Uncheck Smart Selection and run every pre-BOOK check. Returns (ok, why, total).
+
+    The live checkout summary (Nov 2026) names only 'Lotus Racquet Center, Pickleball',
+    not the court number; the court is pinned by the verified step-1 selection plus
+    Smart Selection OFF. If the summary ever names a court, it must be ours.
+    """
     c, cfg = prof.court, prof.cfg
     w.scope.get_by_text("Playing Time", exact=False).first.wait_for(timeout=20_000)
     _pause(w.page, 800)
@@ -352,6 +357,10 @@ def prepare_checkout(w: Widget, prof, target: date) -> tuple[bool, str, str | No
         return False, f"checkout summary does not say '{P.summary_time_text(target, c.start, c.end)}'", None
     if c.sport.lower() not in text.lower():
         return False, f"checkout summary does not mention {c.sport}", None
+    named = P.courts_mentioned(P.checkout_section(text), c.sport)
+    if named and named != {P.court_key(court)}:
+        return False, f"checkout names {', '.join(sorted(named))}, expected {court}", None
+    log.info("checkout court check: %s", f"summary names {court}" if named else "summary names no court number")
     for g in c.guests:
         if g.lower() not in text.lower():
             return False, f"guest {g!r} missing on checkout", None
@@ -384,7 +393,9 @@ def _book(w: Widget, prof, target: date, court: str, total: str | None) -> Resul
         pass
     text = " ".join(P.norm(fr.locator("body").inner_text()) for fr in w.page.frames if not fr.is_detached())
     conf = P.confirmation_number(text)
-    on_page = P.find_booking(text, target, c.start, c.end)
+    # The checkout itself already shows the date/time, so a time match alone proves
+    # nothing: require a confirmation number, or the reservation page plus the time.
+    on_page = bool(re.search(r"/reservations/\d+", w.page.url)) and P.find_booking(text, target, c.start, c.end)
     if conf or on_page:
         same_court = P.court_key(court) in text.lower()
         note = "" if same_court else f" - WARNING: {court} not shown on the confirmation"
@@ -422,7 +433,7 @@ def attempt(prof, target: date, *, dry_run: bool, capture: bool, tag: str) -> Re
                     if err:
                         res = Result(ERROR, err)  # nothing booked yet: safe to retry
                     else:
-                        ok, why, total = prepare_checkout(w, prof, target)
+                        ok, why, total = prepare_checkout(w, prof, target, court)
                         what = (f"{court} {target:%a %Y-%m-%d} {P.time_selected_text(c.start, c.end)} "
                                 f"players={c.players} guests={len(c.guests)}")
                         if not ok:

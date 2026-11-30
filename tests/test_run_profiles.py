@@ -136,3 +136,21 @@ def test_status_lists_profiles(monkeypatch, multi):
     assert "Pickleball 1 > Pickleball 3" in text and "Wed 17:00-18:00" in text
     assert "-> `partner/partner` for Wed 2026-12-02" in text
     assert "pw-partner-456" not in text and "Guest Name" not in text  # guest names stay out of reports
+
+
+def test_disabled_profile_dry_run_only(monkeypatch, multi, tmp_path):
+    multi.write_text(multi.read_text() + "enabled = false\n")
+    calls = []
+    _fakes(monkeypatch, calls, court_statuses=("BOOKED",))
+    args = ["run", "--profile", "partner", "--date", "2026-12-02", "--config", str(multi)]
+    assert main(args) == 1 and calls == []
+    assert "is disabled" in _results(tmp_path)[-1]
+    assert main(args[:1] + ["--dry-run"] + args[1:]) == 0 and len(calls) == 1
+
+
+def test_scheduler_time_of_court_only_config(tmp_path):
+    from pbp_bot.scheduler.base import build_spec
+    p = tmp_path / "config.toml"
+    p.write_text(COURT + 'booking_time = "00:03"\nretry_until = "00:12"\n')
+    spec = build_spec(load_config(config_file=str(p), need_secrets=False), "uv")
+    assert (spec.hour, spec.minute, spec.club_weekdays) == (0, 3, [5])

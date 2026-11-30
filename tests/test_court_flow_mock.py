@@ -104,3 +104,13 @@ def test_waitlist_slot_is_full(prof, monkeypatch):
     prof.court = replace(prof.court, start=time(18, 0), end=time(19, 0))
     res, seen = _run(prof, monkeypatch, dry_run=False)
     assert res.status == "FULL" and seen == {}
+
+
+def test_checkout_naming_another_court_aborts(prof, monkeypatch):
+    res, seen = _run(prof, monkeypatch, dry_run=False, query="?namecourt&wrongcourt")
+    assert res.status == "ABORT_UNSAFE" and "expected" in res.detail and seen == {}
+
+
+def test_checkout_naming_our_court_passes(prof, monkeypatch):
+    res, _ = _run(prof, monkeypatch, query="?namecourt")
+    assert res.status == "DRY_RUN_OK", res.detail

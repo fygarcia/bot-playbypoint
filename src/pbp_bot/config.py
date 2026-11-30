@@ -10,6 +10,10 @@ config.toml never holds secrets. It is found via --config, then PBP_CONFIG, then
 bot runs in "legacy mode" with the bundled example profile
 (examples/patch-reef-open-play.toml) so older env-only installs behave exactly as
 before. Secrets are never logged and never appear in repr().
+
+Booking profiles (several accounts, open-play and court reservations) are built in
+profiles.py: the top-level tables are the "default" profile, [[profiles]] tables add
+more, and PBP_PROFILES_FILE may name an extra TOML file holding only [[profiles]].
 """
 from __future__ import annotations
 
@@ -85,6 +89,8 @@ class Config:
     task_name: str = "bot-playbypoint"
     legacy: bool = False
     env_file_private: bool | None = None  # False = .env readable by others (POSIX)
+    profiles: tuple = field(default=(), repr=False)  # profiles.Profile, default one first
+    profiles_file: Path | None = None               # PBP_PROFILES_FILE, if used
 
     # ---- derived paths -----------------------------------------------------
     @property
@@ -127,6 +133,15 @@ class Config:
             if p.key == key:
                 return p
         raise ConfigError(f"unknown program {key!r} (known: {', '.join(p.key for p in self.programs)})")
+
+    def enabled_profiles(self) -> list:
+        return [p for p in self.profiles if p.enabled]
+
+    def profile(self, name: str):
+        for p in self.profiles:
+            if p.name == name:
+                return p
+        raise ConfigError(f"unknown profile {name!r} (known: {', '.join(p.name for p in self.profiles) or 'none'})")
 
 
 # --------------------------------------------------------------------------- parsing helpers
@@ -182,6 +197,7 @@ _ALLOWED = {
     "club": {"site_url", "timezone", "book_button_text"},
     "booking": {"booking_time", "days_ahead", "retry_until", "retry_seconds"},
     "programs": None,  # list, checked separately
+    "profiles": None,  # list, checked in profiles.parse_profile
     "safety": {"max_charge", "allow_paid_bookings"},
     "notify": {"telegram_chat_id"},
     "paths": {"data_dir"},
@@ -203,6 +219,9 @@ def _check_keys(doc: dict, src: Path) -> None:
         bad = set(body) - allowed
         if bad:
             raise ConfigError(f"{src}: unknown key(s) in [{section}]: {', '.join(sorted(bad))}")
+    for key in ("programs", "profiles"):
+        if not isinstance(doc.get(key, []), list):
+            raise ConfigError(f"{src}: {key} must be [[{key}]] tables")
     for p in doc.get("programs", []):
         bad = set(p) - _PROGRAM_KEYS
         if bad:
@@ -276,6 +295,15 @@ def load_config(env_file: str | None = None, config_file: str | None = None,
                 return dot[n]
         return ""
 
+    # Optional extra [[profiles]] file (works with or without config.toml).
+    prof_raw = env_or_dot("PBP_PROFILES_FILE")
+    prof_path = Path(prof_raw).resolve() if prof_raw else None
+    if prof_path and not prof_path.is_file():
+        raise ConfigError(f"PBP_PROFILES_FILE not found: {prof_path}")
+    extra = read_toml(prof_path) if prof_path else {}
+    if set(extra) - {"profiles"}:
+        raise ConfigError(f"{prof_path}: may only contain [[profiles]] tables")
+
     legacy = False
     if cfg_path:
         doc = read_toml(cfg_path)
@@ -283,7 +311,7 @@ def load_config(env_file: str | None = None, config_file: str | None = None,
         legacy = True  # env-only install from before config.toml existed
         doc = read_toml(LEGACY_PROFILE)
     else:
-        if need_secrets:
+        if need_secrets and not extra.get("profiles"):
             raise ConfigError("no config.toml found. Run:  uv run pbp-bot init")
         doc = {}
 
@@ -326,9 +354,18 @@ def load_config(env_file: str | None = None, config_file: str | None = None,
         env_file_private=credentials.env_file_is_private(env_path) if dot else None,
     )
     validate(cfg)
-    if need_secrets and (not cfg.email or not cfg.password):
-        raise ConfigError("account email or password missing. Set the email in config.toml "
-                          "and store the password with:  uv run pbp-bot set-password")
+    from .profiles import build_profiles  # noqa: PLC0415 - profiles.py imports this module
+    cfg.profiles = build_profiles(cfg, list(doc.get("profiles", [])) + list(extra.get("profiles", [])),
+                                  env_or_dot, dot)
+    cfg.profiles_file = prof_path
+    if need_secrets:
+        enabled = cfg.enabled_profiles()
+        # Fatal only when NO enabled profile can sign in (the original single-account
+        # behaviour). With several profiles, one missing login is reported per profile
+        # at run time (RESULT ERROR) so it never blocks the other accounts.
+        if not enabled or not any(p.has_credentials() for p in enabled):
+            raise ConfigError("account email or password missing. Set the email in config.toml "
+                              "and store the password with:  uv run pbp-bot set-password")
     return cfg
 
 

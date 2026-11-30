@@ -113,6 +113,11 @@ def resolve_password(email: str, dot: dict) -> tuple[str, str]:
     return _resolve(PASSWORD_ENV, email, dot)
 
 
+def resolve_secret(env_names: tuple, keyring_user: str, dot: dict) -> tuple[str, str]:
+    """(secret, source) for a profile: env vars > keychain entry `keyring_user` > .env."""
+    return _resolve(tuple(env_names), keyring_user, dot)
+
+
 def resolve_telegram_token(dot: dict) -> tuple[str, str]:
     return _resolve(TELEGRAM_ENV, TELEGRAM_USER, dot)
 

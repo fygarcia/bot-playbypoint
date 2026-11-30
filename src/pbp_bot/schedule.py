@@ -7,9 +7,16 @@ Driven entirely by config:
 Example (days_ahead=2, morning=Mon-Fri, weekend=Sat):
   Sat/Sun/Mon/Tue/Wed runs -> morning session two days later; Thu run -> weekend (Sat);
   Fri run -> nothing (no program targets Sunday).
+
+Profiles (profiles.py) each carry their own days_ahead / weekdays, so one run may book
+for several accounts: e.g. a court profile with days_ahead=4 and weekdays=[Wed] makes
+the Saturday 00:01 run also reserve the court for the following Wednesday.
+The plain plan_all / plan_for / program_for_target functions keep working on the
+top-level (default profile) programs exactly as before.
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -43,27 +50,101 @@ def program_for_target(cfg: Config, target: date) -> Program:
     raise SystemExit(f"no enabled program books {target:%A}s; pass --program explicitly")
 
 
+def _program_run_weekdays(cfg: Config) -> set[int]:
+    return {(w - cfg.days_ahead) % 7 for p in cfg.enabled_programs() for w in p.target_weekdays}
+
+
+def _profiles(cfg: Config) -> list:
+    """Enabled profiles; a hand-built Config without profiles acts as the default one."""
+    if cfg.profiles:
+        return cfg.enabled_profiles()
+    from .profiles import default_profile  # noqa: PLC0415
+    return [default_profile(cfg)] if cfg.programs else []
+
+
+def profile_run_weekdays(prof) -> set[int]:
+    if prof.kind == "court":
+        return {(w - prof.cfg.days_ahead) % 7 for w in prof.court.weekdays}
+    return _program_run_weekdays(prof.cfg)
+
+
 def run_weekdays(cfg: Config) -> list[int]:
-    """Club-time weekdays (0=Mon) on which the scheduler must start the bot."""
-    days = set()
-    for p in cfg.enabled_programs():
-        days.update((w - cfg.days_ahead) % 7 for w in p.target_weekdays)
+    """Club-time weekdays (0=Mon) on which the scheduler must start the bot (all profiles)."""
+    days: set[int] = set()
+    for prof in _profiles(cfg):
+        days |= profile_run_weekdays(prof)
     return sorted(days)
 
 
-def next_runs(cfg: Config, now: datetime, count: int = 7) -> list[tuple[datetime, Program, date]]:
-    """The next `count` scheduled bookings: (run datetime in club tz, program, target date)."""
-    t = parse_hhmm(cfg.booking_time, "booking_time")
+# --------------------------------------------------------------------------- profile plans
+@dataclass(frozen=True)
+class Plan:
+    """One booking to attempt: a profile, what (program or court) and the target date."""
+
+    profile: object               # profiles.Profile
+    key: str                      # program key (open play) or profile name (court)
+    target: date
+    program: Program | None = None
+
+    @property
+    def label(self) -> str:
+        """Short id for logs/status: 'morning' (default profile) or 'partner/partner'."""
+        return self.key if self.profile.is_default else f"{self.profile.name}/{self.key}"
+
+    @property
+    def state_key(self) -> str:
+        """Key in state/booked.json; the default profile keeps its original keys."""
+        return self.label
+
+
+def plan_profile(prof, run_day: date) -> list[Plan]:
+    """What `prof` books on a run on `run_day` (its own days_ahead / weekdays)."""
+    if prof.kind == "court":
+        target = run_day + timedelta(days=prof.cfg.days_ahead)
+        return [Plan(prof, prof.name, target)] if target.weekday() in prof.court.weekdays else []
+    return [Plan(prof, p.key, t, p) for p, t in plan_all(prof.cfg, run_day)]
+
+
+def plan_profiles(cfg: Config, run_day: date, only: str | None = None) -> list[Plan]:
+    """Every plan of every enabled profile (or only profile `only`) for `run_day`."""
+    profs = [cfg.profile(only)] if only else _profiles(cfg)
+    return [pl for prof in profs for pl in plan_profile(prof, run_day)]
+
+
+def plan_for_date(cfg: Config, target: date, profile: str | None = None,
+                  program: str | None = None) -> Plan:
+    """The plan for a --date override (manual dry-runs)."""
+    if profile and cfg.profile(profile).kind == "court":
+        return Plan(cfg.profile(profile), profile, target)  # any date: manual test
+    prof = cfg.profile(profile) if profile else None
+    if prof is None and cfg.profiles and not any(p.is_default for p in cfg.profiles):
+        raise SystemExit("no default profile; pass --profile NAME")
+    if prof is None:
+        from .profiles import default_profile  # noqa: PLC0415
+        prof = next((p for p in cfg.profiles if p.is_default), None) or default_profile(cfg)
+    pc = prof.cfg
+    p = pc.program(program) if program else program_for_target(pc, target)
+    return Plan(prof, p.key, target, p)
+
+
+def next_runs(cfg: Config, now: datetime, count: int = 7) -> list[tuple[datetime, Plan, date]]:
+    """The next `count` scheduled bookings: (run datetime in club tz, plan, target date).
+
+    Each profile uses its own booking_time; plan.key is the program key / profile name.
+    """
     now = now.astimezone(cfg.tz)
-    out: list[tuple[datetime, Program, date]] = []
+    out: list[tuple[datetime, Plan, date]] = []
     day = now.date()
     for _ in range(60):  # look ahead up to ~2 months; plenty for any weekly rule
-        run_at = datetime(day.year, day.month, day.day, t.hour, t.minute, tzinfo=cfg.tz)
-        if run_at > now:
-            out.extend((run_at, p, tgt) for p, tgt in plan_all(cfg, day))
-            if len(out) >= count:
-                break
+        for prof in _profiles(cfg):
+            t = parse_hhmm(prof.cfg.booking_time, "booking_time")
+            run_at = datetime(day.year, day.month, day.day, t.hour, t.minute, tzinfo=cfg.tz)
+            if run_at > now:
+                out.extend((run_at, pl, pl.target) for pl in plan_profile(prof, day))
+        if len(out) >= count:
+            break
         day += timedelta(days=1)
+    out.sort(key=lambda r: r[0])  # stable: same time keeps profile order
     return out[:count]
 
 

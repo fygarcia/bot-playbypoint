@@ -114,3 +114,18 @@ def test_checkout_naming_another_court_aborts(prof, monkeypatch):
 def test_checkout_naming_our_court_passes(prof, monkeypatch):
     res, _ = _run(prof, monkeypatch, query="?namecourt")
     assert res.status == "DRY_RUN_OK", res.detail
+
+
+def test_single_listed_court_keeps_auto_selection(prof, monkeypatch):
+    res, _ = _run(prof, monkeypatch, query="?courts=3")
+    assert res.status == "DRY_RUN_OK" and "PICKLEBALL 3" in res.detail.upper(), res.detail
+
+
+def test_unreadable_smart_selection_aborts(prof, monkeypatch):
+    res, seen = _run(prof, monkeypatch, dry_run=False, query="?badsmart")
+    assert res.status == "ABORT_UNSAFE" and "Next Available Court" in res.detail and seen == {}
+
+
+def test_no_smart_option_is_fine(prof, monkeypatch):
+    res, _ = _run(prof, monkeypatch, query="?nosmart")
+    assert res.status == "DRY_RUN_OK", res.detail

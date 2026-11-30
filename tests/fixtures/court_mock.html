@@ -108,6 +108,7 @@ document.getElementById('next2').onclick = () => {
   document.getElementById('prices').innerHTML = 'Account Holder Total: $ 0.00 payment details ' +
     guests.map(g => g.name + ' Total: $ 0.00 payment details').join(' ') + ' Name Price Tax Total Court $' + p + ' $0.00 $ ' + p;
   if (q.has('nosmart')) document.getElementById('smartbox').remove();
+  if (q.has('badsmart')) document.getElementById('smartbox').outerHTML = '<p>Smart Selection | Next Available Court: on</p>';
 };
 document.getElementById('smart').onchange = (e) => {
   document.getElementById('smartbox').className = 'ui checkbox' + (e.target.checked ? ' checked' : ''); };

@@ -291,7 +291,11 @@ def select_date_time_court(w: Widget, prof, target: date) -> tuple[str | None, s
     if chosen is None:
         return NO_COURT, f"none of {', '.join(c.courts)} offered for {want} (listed: {', '.join(names) or 'none'})", ""
     pre = [(_name(b), b["sig"]) for b in before]
-    if P.odd_one_out(pre) is None or P.court_key(P.odd_one_out(pre)) != P.court_key(chosen):
+    if len(before) == 1:
+        # One court listed: the page auto-selects a court (live walkthrough), so it is ours.
+        # Do not click it (a second click could toggle it off); NEXT must be enabled below.
+        log.info("only %s is listed: keeping the page's auto-selection", chosen)
+    elif P.odd_one_out(pre) is None or P.court_key(P.odd_one_out(pre)) != P.court_key(chosen):
         w.click_btn(next(b for b in before if _name(b) == chosen))  # clicking a selected one could toggle it off
     after = [(_name(b), b["sig"]) for b in courts()]
     if not P.court_selection_ok(pre, after, chosen):
@@ -366,6 +370,9 @@ def prepare_checkout(w: Widget, prof, target: date, court: str) -> tuple[bool, s
     w.scope.get_by_text("Playing Time", exact=False).first.wait_for(timeout=20_000)
     _pause(w.page, 800)
     smart = w.scope.evaluate(_SMART)
+    if smart is None and "next available court" in w.text().lower():
+        # The option is on the page but its checkbox was not recognised: fail closed.
+        return False, "'Next Available Court' shown but its checkbox state is unreadable", None
     if smart is None:
         log.info("no 'Next Available Court' option on checkout")
     else:

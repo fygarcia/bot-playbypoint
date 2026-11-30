@@ -166,3 +166,11 @@ def test_scheduler_needs_one_booking_time(multi):
     cfg = load_config(config_file=str(multi), need_secrets=False)
     with pytest.raises(SystemExit, match="different booking_time"):
         build_spec(cfg, "uv")
+
+
+def test_bundled_court_example_loads(monkeypatch, tmp_path):
+    from pbp_bot.config import EXAMPLES_DIR
+    monkeypatch.setenv("PBP_PROFILES_FILE", str(EXAMPLES_DIR / "court-profile.toml"))
+    cfg = load_config(config_file=None, need_secrets=False)
+    p = cfg.profile("partner")
+    assert p.court.facility == "lotus-racquet-center" and p.cfg.days_ahead == 4

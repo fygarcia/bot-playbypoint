@@ -40,15 +40,43 @@ uv run pbp-bot run --dry-run          # test up to checkout, stops before CONFIR
 uv run pbp-bot schedule show|install|remove
 uv run pbp-bot set-password           # change the stored password
 uv run pbp-bot check-credentials      # test sign-in (prints no secrets)
+uv run pbp-bot run --dry-run --profile NAME --date YYYY-MM-DD   # one profile, one date
 ```
 `STATUS.md` (refreshed after every run) and `logs/pbp-bot.log` (rotating) sit in the project
 folder (or `[paths] data_dir`). Every run logs one line:
-`RESULT <STATUS> mode=<BOOK|DRY-RUN> program=<key> target=<date> total=<$> attempts=<n> detail=... screenshot=...`
+`RESULT <STATUS> mode=<BOOK|DRY-RUN> program=<key> target=<date> total=<$> attempts=<n> detail=... screenshot=... profile=<name>`
+(`profile=` is always the last field; `default` = the top-level account. For a court
+profile `program=` is the profile name.)
 
 Statuses: `BOOKED`, `DRY_RUN_OK`, `ALREADY_BOOKED`, `NOT_OPEN_YET` (retried until
 `retry_until`), `FULL` (never waitlists), `ABORT_UNSAFE` (total not $0.00 or not 1 session -
 nothing clicked), `CONFIRM_CLICKED_UNVERIFIED` (check by hand; never retried), `ERROR` (retried),
-`NOTHING_TO_DO`, `LOCKED` (another run of the bot was already running; nothing done).
+`NOTHING_TO_DO`, `LOCKED` (another run of the bot was already running; nothing done),
+`NO_COURT` (court profiles: none of the preferred courts is offered; no other court is booked).
+
+## Several accounts and court reservations (profiles)
+The top-level `[account]` + `[[programs]]` (or the legacy env vars) are the **default**
+profile. Add more with `[[profiles]]` tables - in `config.toml`, or in a separate file
+named by `PBP_PROFILES_FILE` (keep it out of git: `profiles.local.toml` is gitignored).
+
+- `kind = "open_play"`: register `player_name` for sessions of one program `url`.
+- `kind = "court"`: reserve a court at `/book/<facility>` every `weekdays` from `start` to
+  `end` (30-minute steps), trying `courts` in order (never any other court), with
+  `guests` added next to the account holder. See `examples/court-profile.toml`.
+
+Each profile has its own login: env `PBP_<NAME>_EMAIL` / `PBP_<NAME>_PASSWORD` (or set
+`email_env` / `password_env`), then the keychain (`set-password --profile NAME`), then `.env`.
+Each has its own `days_ahead`, `retry_until`, `retry_seconds`, run lock
+(`state/run-<name>.lock`), local booked state and history; one OS scheduler entry runs
+them all, so they share `booking_time`. A profile with a missing login logs
+`RESULT ERROR ... profile=<name>` and never blocks the others. Plans that are not open
+yet are retried round-robin, so one profile waiting never delays another.
+
+Court flow (verified on the live site, Nov 2026): date strip -> type -> two 30-min slots
+(`Time Selected: ...` checked; waitlist `+` slots never clicked) -> preferred court ->
+number of players -> add + rename guest(s) -> checkout: `Smart Selection | Next Available
+Court` is unchecked, the summary time and **every** `$` amount are checked against the price
+guard -> `BOOK` (one click, books at once; `--dry-run` stops before it).
 
 ## Configuration
 See `config.example.toml` (every option explained). Secrets are never in it.
@@ -59,7 +87,8 @@ See `config.example.toml` (every option explained). Secrets are never in it.
 | Telegram bot token (optional) | env `TELEGRAM_BOT_TOKEN` > keychain (`set-password --telegram`) > `.env` |
 
 Env overrides for settings: `PBP_EMAIL`, `PBP_PLAYER_NAME`, `PBP_DATA_DIR`, `PBP_CONFIG`,
-`PBP_ENV_FILE`, `TELEGRAM_CHAT_ID`, `PBP_KEYRING=off`.
+`PBP_ENV_FILE`, `PBP_PROFILES_FILE`, `TELEGRAM_CHAT_ID`, `PBP_KEYRING=off`.
+Per profile: `PBP_<NAME>_EMAIL`, `PBP_<NAME>_PASSWORD` (name upper-cased, `-` -> `_`).
 
 **Legacy env-only installs** (no `config.toml`, `PBP_EMAIL`/`PBP_PASSWORD` or the
 `PLAYBYPOINT_*` aliases set) keep working with the bundled `examples/patch-reef-open-play.toml`

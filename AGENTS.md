@@ -23,7 +23,10 @@ acting. Humans: see README.md.
 5. Respect the club: this is an unofficial tool. Do not add features that bypass booking
    limits, CAPTCHAs or the site's terms, and do not increase the request rate.
 6. Do not change `RESULT <STATUS> mode= program= target= total= attempts=` log lines;
-   monitors parse them (a test locks the format).
+   monitors parse them (a test locks the format). `profile=<name>` is always the LAST field.
+7. Court profiles: never edit the single BOOK click in `court/flow._book`, the
+   "only the configured courts" rule, the waitlist (`+`) filter, the Smart Selection
+   uncheck or the every-`$`-amount price check, unless the human asks in writing.
 
 ## 1. Prerequisites
 
@@ -148,12 +151,23 @@ uv run pbp-bot schedule install   # re-register in case the command changed
 uv run pbp-bot status
 ```
 
+## 10. More accounts / court reservations
+
+See README "Several accounts and court reservations" and `examples/court-profile.toml`.
+Ask the human for the profile's login email (or env var), facility slug, weekday, start/end,
+court preference list and guest names; write the `[[profiles]]` table (config.toml or a
+gitignored `profiles.local.toml` named by `PBP_PROFILES_FILE`). The password: the human runs
+`uv run pbp-bot set-password --profile NAME`, or a server sets `PBP_<NAME>_PASSWORD` in its
+env file. Test: `uv run pbp-bot run --dry-run --profile NAME --date YYYY-MM-DD --capture`
+(expect `DRY_RUN_OK`, `NOT_OPEN_YET`, `ALREADY_BOOKED` or `NO_COURT`).
+
 ## Reference
 
-Commands: `run` (default) `[--dry-run] [--capture] [--date YYYY-MM-DD] [--program KEY]`,
+Commands: `run` (default) `[--dry-run] [--capture] [--date YYYY-MM-DD] [--program KEY] [--profile NAME]`,
 `init`, `set-password [--store env] [--telegram]`, `forget-password`, `check-credentials`,
 `status`, `schedule install|remove|show`. Global: `--config PATH`, `--env-file PATH`.
 Exit code 0 = BOOKED / DRY_RUN_OK / ALREADY_BOOKED / nothing to do; 1 otherwise.
-Code map: `src/pbp_bot/` - `flow.py` (browser steps, single CONFIRM), `guards.py` (price/session
+Code map: `src/pbp_bot/` - `flow.py` (open-play browser steps, single CONFIRM),
+`profiles.py` (accounts / kinds), `court/` (`parsing.py` pure parsers, `flow.py` court steps, single BOOK), `guards.py` (price/session
 guard), `idempotency.py`, `schedule.py` (date rules), `config.py`, `credentials.py`,
 `commands/`, `scheduler/` (windows/macos/linux), `reporting/` (logs, history, STATUS.md).

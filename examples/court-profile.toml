@@ -1,0 +1,23 @@
+# Example COURT profile (placeholders only). Put your real one in config.toml or in a
+# gitignored profiles.local.toml and point PBP_PROFILES_FILE at it.
+#
+# Logins (never in this file): PBP_PARTNER_EMAIL / PBP_PARTNER_PASSWORD in the
+# environment / server env file, or `uv run pbp-bot set-password --profile partner`.
+#
+# Lotus Racquet Center (verified Nov 2026): a day opens 4 days ahead, so a run on
+# Saturday 00:01 club time books the following Wednesday.
+
+[[profiles]]
+name = "partner"
+kind = "court"
+facility = "lotus-racquet-center"          # https://app.playbypoint.com/book/lotus-racquet-center
+sport = "Pickleball"
+weekdays = ["Wed"]
+start = "17:00"
+end = "18:00"
+courts = ["Pickleball 1", "Pickleball 3"]  # court 1, else court 3; never another court
+guests = ["Guest Name"]                    # 2 players: account holder + this guest
+days_ahead = 4
+booking_time = "00:01"
+retry_until = "00:10"
+retry_seconds = 20

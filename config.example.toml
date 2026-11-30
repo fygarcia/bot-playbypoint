@@ -36,6 +36,38 @@ url = "https://app.playbypoint.com/programs/your-weekend-program-slug"
 target_weekdays = ["Sat"]
 enabled = false                      # set true to book it too
 
+# ---------------------------------------------------------------------------- profiles
+# OPTIONAL extra accounts / booking kinds. The tables above are the "default" profile.
+# Logins: env PBP_<NAME>_EMAIL / PBP_<NAME>_PASSWORD (or email_env / password_env below),
+# then the keychain (uv run pbp-bot set-password --profile NAME), then .env.
+# Every profile shares [safety] and booking_time (one OS scheduler entry), but has its
+# own days_ahead / retry window / lock / state. Full court example: examples/court-profile.toml
+#
+# [[profiles]]
+# name = "partner"                   # a-z 0-9 - _ ; used in logs, state, env var names
+# kind = "court"                     # "court" or "open_play"
+# enabled = true
+# facility = "lotus-racquet-center"  # https://app.playbypoint.com/book/<facility>
+# sport = "Pickleball"               # the 'Select Type' button
+# weekdays = ["Wed"]                 # weekdays of the RESERVATIONS
+# start = "17:00"                    # club time, 30-minute steps
+# end = "18:00"
+# courts = ["Pickleball 1", "Pickleball 3"]   # preference order; nothing else is booked
+# guests = ["Guest Name"]            # added as guest players (players = 1 + guests)
+# days_ahead = 4                     # Sat 00:01 run -> the next Wednesday
+# retry_until = "00:10"
+# retry_seconds = 20
+# # email_env = "PBP_PARTNER_EMAIL"  # defaults shown; email = "..." also accepted (non-secret)
+# # password_env = "PBP_PARTNER_PASSWORD"
+# # bookings_url = "https://app.playbypoint.com/play"   # page listing your bookings (idempotency)
+#
+# [[profiles]]
+# name = "kid"
+# kind = "open_play"
+# url = "https://app.playbypoint.com/programs/your-program-slug"
+# target_weekdays = ["Sat"]
+# player_name = "Kid Doe"
+
 [safety]
 # HARD SAFETY: the bot clicks CONFIRM only when every "Total charged" on the checkout
 # is <= max_charge AND exactly one session is selected. Default: exactly $0.00.

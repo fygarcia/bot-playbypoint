@@ -18,6 +18,8 @@ __pycache__/
 
 # local config / generated status (never commit)
 config.toml
+profiles.toml
+*.local.toml
 STATUS.md
 status.html
 *.tmp

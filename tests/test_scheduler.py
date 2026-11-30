@@ -14,17 +14,9 @@ def spec(cfg):
 
 
 @pytest.fixture
-def same_tz(monkeypatch):
-    """Pretend this computer is in the club's zone (New York)."""
-    import time
-    monkeypatch.setenv("TZ", "America/New_York")
-    if hasattr(time, "tzset"):
-        time.tzset()
-    else:
-        pytest.skip("cannot change local TZ on this OS")
-    yield
-    monkeypatch.undo()
-    time.tzset()
+def same_tz(spec):
+    """Pretend this computer is in the club's zone (New York). Works on every OS."""
+    spec.local_tz = "America/New_York"
 
 
 def test_spec_from_config(spec, cfg):
@@ -38,21 +30,21 @@ def test_local_triggers_same_zone(spec, same_tz):
     assert base.tz_drift_warning(spec, 2026) is None
 
 
-def test_local_triggers_other_zone_shifts_day(spec, monkeypatch):
-    import time
-    if not hasattr(time, "tzset"):
-        pytest.skip("cannot change local TZ on this OS")
-    monkeypatch.setenv("TZ", "America/Los_Angeles")
-    time.tzset()
-    try:
-        # 00:01 New York = 21:01 the previous evening in Los Angeles
-        assert base.local_triggers(spec, date(2026, 11, 29)) == {(21, 1): {6, 0, 1, 2, 4, 5}}
-        monkeypatch.setenv("TZ", "UTC")  # UTC has no DST -> drift warning
-        time.tzset()
-        assert base.tz_drift_warning(spec, 2026)
-    finally:
-        monkeypatch.undo()
-        time.tzset()
+def test_local_triggers_other_zone_shifts_day(spec):
+    # 00:01 New York = 21:01 the previous evening in Los Angeles (same DST rules: no warning)
+    spec.local_tz = "America/Los_Angeles"
+    assert base.local_triggers(spec, date(2026, 11, 29)) == {(21, 1): {6, 0, 1, 2, 4, 5}}
+    assert base.tz_drift_warning(spec, 2026) is None
+    spec.local_tz = "Europe/Lisbon"  # 05:01 next morning in winter; DST switches on other dates
+    assert base.local_triggers(spec, date(2026, 11, 29)) == {(5, 1): {0, 1, 2, 3, 5, 6}}
+    spec.local_tz = "UTC"            # no DST at all -> times drift -> warning
+    assert base.tz_drift_warning(spec, 2026)
+
+
+def test_os_local_conversion_runs(spec):
+    """Without a pinned zone the OS local rules are used (any result shape is fine)."""
+    out = base.local_triggers(spec, date(2026, 11, 29))
+    assert sum(len(d) for d in out.values()) == 6
 
 
 def test_windows_xml(spec, same_tz):

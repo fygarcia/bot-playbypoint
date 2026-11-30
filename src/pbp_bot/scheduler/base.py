@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import shutil
 import subprocess
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -22,7 +22,7 @@ class ScheduleSpec:
     hour: int                       # booking time, club timezone
     minute: int
     club_weekdays: list[int]        # 0=Mon, club timezone
-    options: dict = field(default_factory=dict)
+    local_tz: str | None = None     # None = this computer's zone (tests pin a zone here)
 
 
 @dataclass
@@ -57,7 +57,10 @@ def local_triggers(spec: ScheduleSpec, ref: date | None = None) -> dict[tuple[in
     for w in spec.club_weekdays:
         d = ref + timedelta(days=(w - ref.weekday()) % 7)
         club_dt = datetime(d.year, d.month, d.day, spec.hour, spec.minute, tzinfo=tz)
-        local = datetime.fromtimestamp(club_dt.timestamp())  # OS local rules for that instant
+        if spec.local_tz:
+            local = club_dt.astimezone(ZoneInfo(spec.local_tz))
+        else:
+            local = datetime.fromtimestamp(club_dt.timestamp())  # OS local rules for that instant
         out.setdefault((local.hour, local.minute), set()).add(local.weekday())
     return out
 

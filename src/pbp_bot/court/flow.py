@@ -185,29 +185,57 @@ def _is_next(b: dict) -> bool:
 
 
 def dismiss_welcome(page: Page) -> None:
-    """Close the post-login 'You're all set' dialog (Start / Maybe later) if it shows."""
-    try:
-        btn = page.get_by_role("button", name=re.compile(r"^\s*maybe later\s*$", re.I))
-        if btn.count() and btn.first.is_visible():
-            btn.first.click()
-            _pause(page, 600)
-            log.info("dismissed the 'Maybe later' dialog")
-    except Exception as e:  # cosmetic; never fail a booking on it
-        log.debug("maybe-later check skipped: %s", e)
+    """Close the post-login 'You're all set' dialog (Start / Maybe later) if it shows.
+    It lives in the club iframe (greenfield.playbypoint.com/club/<id>), so check every frame."""
+    for fr in page.frames:
+        try:
+            btn = fr.get_by_role("button", name=re.compile(r"^\s*maybe later\s*$", re.I))
+            if btn.count() and btn.first.is_visible():
+                btn.first.click()
+                _pause(page, 600)
+                log.info("dismissed the 'Maybe later' dialog")
+        except Exception as e:  # cosmetic; never fail a booking on it
+            log.debug("maybe-later check skipped: %s", e)
 
 
-def already_booked(page: Page, prof, target: date) -> bool:
-    """Idempotency: does the account's bookings page already list this date + time?"""
+class BookingsUnreadable(RuntimeError):
+    """The My Bookings list could not be read: we do not book blind (retried as ERROR)."""
+
+
+def _frames_text(page: Page) -> str:
+    parts = []
+    for fr in page.frames:
+        try:
+            if not fr.is_detached():
+                parts.append(P.norm(fr.locator("body").inner_text(timeout=5000)))
+        except Exception:
+            continue
+    return " ".join(parts)
+
+
+def already_booked(page: Page, prof, target: date, timeout_ms: int = 30_000) -> bool:
+    """Idempotency: does the account's 'My Bookings' list already show this date + time?
+
+    Verified live (Nov 29 2026): https://app.playbypoint.com/play renders the club page
+    inside an iframe (greenfield.playbypoint.com/club/<id>) with a 'My Bookings' section:
+    'Pickleball at Pickleball 1 Wednesday, December 2, 2026 05:00 PM - 06:00 PM ... STATUS Booked'.
+    It renders slowly, so poll until the section appears. If it never does, raise
+    BookingsUnreadable instead of risking a second booking for the same slot.
+    """
     c = prof.court
     url = prof.bookings_url()
-    try:
-        page.goto(url, wait_until="domcontentloaded")
-        _pause(page, 4000)  # the bookings list renders client-side
-        text = " ".join(P.norm(fr.locator("body").inner_text()) for fr in page.frames
-                        if not fr.is_detached())
-    except Exception as e:
-        log.warning("bookings check skipped (%s): %s - relying on local state", url, type(e).__name__)
-        return False
+    page.goto(url, wait_until="domcontentloaded")
+    waited, text = 0, ""
+    while waited <= timeout_ms:
+        text = _frames_text(page)
+        if "my bookings" in text.lower():
+            _pause(page, 1500)          # let the cards finish rendering, then read again
+            text = _frames_text(page)
+            break
+        _pause(page, 1000)
+        waited += 1000
+    else:
+        raise BookingsUnreadable(f"'My Bookings' not found on {url.split('?')[0]} - not booking blind")
     found = P.find_booking(text, target, c.start, c.end, c.sport)
     log.info("bookings check %s: %s", url.split("?")[0], "booking found" if found else "no booking for target")
     return found
@@ -416,7 +444,9 @@ def attempt(prof, target: date, *, dry_run: bool, capture: bool, tag: str) -> Re
         try:
             login(page, cfg, rec)
             dismiss_welcome(page)
-            if already_booked(page, prof, target):
+            booked = already_booked(page, prof, target)
+            rec.step(page, "bookings")
+            if booked:
                 res = Result(ALREADY, f"bookings page shows {target.isoformat()} "
                                       f"{P.time_selected_text(c.start, c.end)}")
             else:

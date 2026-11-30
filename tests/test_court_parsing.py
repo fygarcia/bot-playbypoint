@@ -142,3 +142,24 @@ def test_checkout_court_mentions():
     text = "PICKLEBALL 2 PICKLEBALL 1 Time Selected ... Checkout Summary Details: Lotus, Pickleball 1 Total $0.00"
     assert P.courts_mentioned(P.checkout_section(text), "Pickleball") == {"pickleball 1"}
     assert P.courts_mentioned("Details: Lotus Racquet Center, Pickleball", "Pickleball") == set()
+
+
+LIVE_MY_BOOKINGS = ("Hi, Jane Clubs Bookings Wallet Lotus Racquet Center Book Now $0.00 Club Credits My Bookings "
+                    "View All Lotus Racquet Center RESERVATION Pickleball at Pickleball 1 Wednesday, December 2, "
+                    "2026 05:00 PM - 06:00 PM PLAYERS F G PAYMENT Paid STATUS Booked Cancel Details Pros View All")
+
+
+def test_find_booking_on_live_my_bookings_text():
+    assert P.find_booking(LIVE_MY_BOOKINGS, WED, FIVE, SIX, "Pickleball")
+    assert not P.find_booking(LIVE_MY_BOOKINGS, date(2026, 12, 20), FIVE, SIX)   # 'December 2' != 20
+    assert not P.find_booking(LIVE_MY_BOOKINGS, date(2026, 12, 9), FIVE, SIX)
+    assert not P.find_booking(LIVE_MY_BOOKINGS, WED, FIVE, SIX, "Tennis")
+
+
+def test_find_booking_ignores_a_neighbouring_cards_date():
+    two = ("RESERVATION Pickleball at Pickleball 1 Wednesday, December 2, 2026 05:00 PM - 06:00 PM STATUS Booked "
+           "RESERVATION Pickleball at Pickleball 3 Wednesday, December 9, 2026 07:00 PM - 08:00 PM STATUS Booked")
+    assert not P.find_booking(two, date(2026, 12, 9), FIVE, SIX)
+    assert P.find_booking(two, date(2026, 12, 9), time(19), time(20))
+    cancelled = two.replace("05:00 PM - 06:00 PM STATUS Booked", "05:00 PM - 06:00 PM STATUS Cancelled")
+    assert not P.find_booking(cancelled, WED, FIVE, SIX)

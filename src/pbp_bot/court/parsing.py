@@ -201,11 +201,19 @@ def summary_matches(text: str, target: date, start: time, end: time) -> bool:
 
 
 # --------------------------------------------------------------------------- bookings
-def _date_tokens(target: date) -> list[str]:
-    """Ways a booking card / confirmation page may print the target date."""
-    mon = MONTH_ABBR[target.month - 1]
-    return [f"{mon} {target.day:02d}", f"{mon} {target.day}", target.isoformat(),
-            f"{target.month:02d}/{target.day:02d}", f"{target.month}/{target.day}/"]
+MONTH_FULL = ["January", "February", "March", "April", "May", "June", "July", "August",
+              "September", "October", "November", "December"]
+
+
+def _date_regex(target: date) -> re.Pattern:
+    """Ways a booking card / confirmation page prints the target date, e.g.
+    'Wednesday, December 2, 2026' (My Bookings), 'Wednesday, Dec 02, 2026' (details page),
+    '2026-12-02', '12/02/2026'. The day number must end there ('Dec 2' never matches 'Dec 20').
+    """
+    months = f"(?:{MONTH_FULL[target.month - 1]}|{MONTH_ABBR[target.month - 1]})\\.?"
+    alts = [rf"{months}\s+0?{target.day}(?!\d)", re.escape(target.isoformat()),
+            rf"0?{target.month}/0?{target.day}/(?:{target.year}|{target.year % 100})(?!\d)"]
+    return re.compile("|".join(alts), re.I)
 
 
 def _time_patterns(start: time, end: time) -> list[str]:
@@ -215,23 +223,29 @@ def _time_patterns(start: time, end: time) -> list[str]:
 
 def find_booking(text: str, target: date, start: time, end: time, sport: str = "") -> bool:
     """True when the page text (My Bookings / reservation details) shows a booking for
-    target date + start..end, not cancelled.
+    target date + start..end that is not cancelled.
 
-    Looks at a window of text around every occurrence of the time range
-    ('05:00 PM - 06:00 PM') and requires the target date within it.
+    Live card text (Nov 2026): 'RESERVATION Pickleball at Pickleball 1 Wednesday,
+    December 2, 2026 05:00 PM - 06:00 PM PLAYERS F G PAYMENT Paid STATUS Booked'.
+    The date must sit right BEFORE the time range (<= 60 chars) so a neighbouring card's
+    date never counts; 'cancelled' is looked for only up to the next card.
     """
     t = re.sub(r"\s*[-–—]\s*", " - ", norm(text))
     low = t.lower()
-    for pat in _time_patterns(start, end):
-        i = low.find(pat.lower())
-        while i >= 0:
-            window = low[max(0, i - 200): i + len(pat) + 120]
-            dated = any(tok.lower() in window for tok in _date_tokens(target))
-            cancelled = "cancelled" in window or "canceled" in window
-            right_sport = not sport or sport.lower() in window
-            if dated and right_sport and not cancelled:
-                return True
-            i = low.find(pat.lower(), i + 1)
+    date_re = _date_regex(target)
+    for pat in {p.lower() for p in _time_patterns(start, end)}:
+        for m in re.finditer(re.escape(pat), low):
+            i, j = m.start(), m.end()
+            if not date_re.search(low[max(0, i - 60):i]):
+                continue
+            if sport and sport.lower() not in low[max(0, i - 160):i]:
+                continue
+            after = low[j:j + 160]
+            cut = re.search(r"reservation|\b[a-z]+ at [a-z]+", after)  # start of the next card
+            after = after[:cut.start()] if cut else after
+            if "cancelled" in after or "canceled" in after:
+                continue
+            return True
     return False
 
 

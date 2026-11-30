@@ -84,6 +84,7 @@ class Config:
     env_file: Path | None = None
     task_name: str = "bot-playbypoint"
     legacy: bool = False
+    env_file_private: bool | None = None  # False = .env readable by others (POSIX)
 
     # ---- derived paths -----------------------------------------------------
     @property
@@ -322,6 +323,7 @@ def load_config(env_file: str | None = None, config_file: str | None = None,
         env_file=env_path,
         task_name=str(doc.get("scheduler", {}).get("task_name", "bot-playbypoint")),
         legacy=legacy,
+        env_file_private=credentials.env_file_is_private(env_path) if dot else None,
     )
     validate(cfg)
     if need_secrets and (not cfg.email or not cfg.password):

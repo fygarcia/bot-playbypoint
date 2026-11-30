@@ -43,3 +43,15 @@ def test_read_checkout(page, n, t, f, ok):
     totals, sessions, _ = read_checkout(page)
     assert len(totals) == 2
     assert check_confirm_allowed(totals, sessions)[0] is ok
+
+
+def test_every_total_row_is_checked(page):
+    """An extra summary row with a price must make the guard refuse (all totals are read)."""
+    from pbp_bot.flow import read_checkout
+    html = PANE.format(n=1, t="0.00", f="0.00").replace(
+        "</tbody>", '<tr class="text green semi bold"><td>Total charged</td>'
+                    '<td class="text right nowrap">$ 12.00</td></tr></tbody>')
+    page.set_content(html)
+    totals, sessions, _ = read_checkout(page)
+    assert len(totals) == 3
+    assert check_confirm_allowed(totals, sessions)[0] is False

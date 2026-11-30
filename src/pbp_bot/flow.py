@@ -199,15 +199,15 @@ def select_date(page: Page, target: date, rec: Recorder) -> str | None:
 
 
 def read_checkout(page: Page) -> tuple[list[str], int | None, str]:
-    """Return ([summary total, footer total], sessions in summary, summary text)."""
+    """Return (all 'Total charged' values, sessions in summary, summary text)."""
     pane = page.locator(ACTIVE).first
     totals: list[str] = []
-    row = pane.locator("table tr").filter(has_text="Total charged").locator("td.right")
-    if row.count():
-        totals.append(row.first.inner_text().strip())
-    foot = pane.locator(".TabStepperItemFooter .text.huge")
-    if foot.count():
-        totals.append(foot.first.inner_text().strip())
+    # EVERY "Total charged" cell (summary rows + footer) is collected; the guard requires
+    # all of them to pass, so an extra row with a price can never slip through.
+    for cell in pane.locator("table tr").filter(has_text="Total charged").locator("td.right").all():
+        totals.append(cell.inner_text().strip())
+    for cell in pane.locator(".TabStepperItemFooter .text.huge").all():
+        totals.append(cell.inner_text().strip())
     summary = pane.locator("table").first.inner_text() if pane.locator("table").count() else ""
     m = re.search(r"-\s*(\d+)\s+Sessions?", summary)
     return totals, (int(m.group(1)) if m else None), summary

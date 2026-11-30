@@ -42,7 +42,7 @@ folder (or `[paths] data_dir`). Every run logs one line:
 Statuses: `BOOKED`, `DRY_RUN_OK`, `ALREADY_BOOKED`, `NOT_OPEN_YET` (retried until
 `retry_until`), `FULL` (never waitlists), `ABORT_UNSAFE` (total not $0.00 or not 1 session -
 nothing clicked), `CONFIRM_CLICKED_UNVERIFIED` (check by hand; never retried), `ERROR` (retried),
-`NOTHING_TO_DO`.
+`NOTHING_TO_DO`, `LOCKED` (another run of the bot was already running; nothing done).
 
 ## Configuration
 See `config.example.toml` (every option explained). Secrets are never in it.

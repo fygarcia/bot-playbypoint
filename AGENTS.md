@@ -131,6 +131,8 @@ Logs: `logs/pbp-bot.log` (rotating, 1 MB x 5). History: `state/runs.json`.
 | `NOT_OPEN_YET` every night | Wrong `days_ahead`/weekdays, or the account already holds its maximum upcoming bookings. |
 | `FULL` | Session full; the bot never joins a waitlist. |
 | `player_name is not set` / player not found | Use the exact name from the booking pop-up. |
+| `LOCKED` | Another bot run was in progress (`state/run.lock`). A lock older than 2 h is ignored automatically. |
+| Status says `.env` readable by others | `chmod 600 .env` (macOS/Linux). |
 | `CONFIRM_CLICKED_UNVERIFIED` | Check the bookings page by hand; the bot will not retry that date. |
 
 ## 9. Update

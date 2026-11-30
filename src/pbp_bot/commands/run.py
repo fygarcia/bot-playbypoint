@@ -13,6 +13,7 @@ from datetime import date, datetime
 from ..config import load_config, parse_hhmm
 from ..idempotency import LocalState
 from ..notifier import make_notifier
+from ..runlock import RunLock
 from ..reporting.history import History, RunRecord
 from ..reporting.logsetup import setup_logging
 from ..schedule import now_in, plan_all, program_for_target
@@ -47,9 +48,6 @@ def _deadline(until: str, start: datetime) -> datetime:
 def cmd_run(args) -> int:
     cfg = load_config(args.env_file, args.config)
     setup_logging(cfg.logs, [cfg.password, cfg.telegram_token])
-    # Imported here so `status`/`init` work even before Playwright browsers are installed.
-    from ..flow import BOOKED, RETRYABLE, UNVERIFIED, attempt, run_tag
-
     start = now_in(cfg)
     mode = "DRY-RUN" if args.dry_run else "BOOK"
     history = History(cfg.history_file)
@@ -57,6 +55,8 @@ def cmd_run(args) -> int:
     state = LocalState(cfg.state_file)
     if cfg.legacy:
         log.info("no config.toml: legacy mode (env vars + bundled example profile)")
+    if cfg.env_file_private is False:
+        log.warning("%s is readable by other users; run: chmod 600 %s", cfg.env_file, cfg.env_file)
     if cfg.allow_paid_bookings:
         log.warning("PAID BOOKINGS ENABLED: price guard $%.2f", cfg.max_charge)
 
@@ -87,6 +87,24 @@ def cmd_run(args) -> int:
         record("ERROR", detail=msg)
         write_status_file(cfg)
         return 1
+
+    # Only one booking process at a time (a manual run must not race the scheduled one).
+    lock = RunLock(cfg.data_dir / "state" / "run.lock")
+    if not lock.acquire():
+        program, target = plans[0]
+        msg = f"another run holds {lock.path}"
+        log.error("RESULT LOCKED mode=%s program=%s target=%s total=None attempts=0 detail=%s",
+                  mode, program.key, target, msg)
+        record("LOCKED", program.key, target, detail=msg)
+        write_status_file(cfg)
+        return 1
+    with lock:
+        return _book_all(cfg, args, plans, mode, start, state, notifier, record)
+
+
+def _book_all(cfg, args, plans, mode, start, state, notifier, record) -> int:
+    """Run the retry loop for every planned (program, target). Caller holds the run lock."""
+    from ..flow import BOOKED, RETRYABLE, UNVERIFIED, attempt, run_tag
 
     deadline = _deadline(args.until or cfg.retry_until, start)
     pause = args.retry_seconds or cfg.retry_seconds

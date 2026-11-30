@@ -117,3 +117,32 @@ def test_player_name_error_line_keeps_format(monkeypatch, ready, tmp_path):
     main(["run", "--date", "2026-11-16", "--config", str(ready)])
     log = (tmp_path / "logs" / "pbp-bot.log").read_text(encoding="utf-8")
     assert RESULT_RE.search(log)["status"] == "ERROR"
+
+
+def test_second_overlapping_run_is_locked_out(monkeypatch, ready, tmp_path):
+    from pbp_bot.runlock import RunLock
+    calls = []
+    monkeypatch.setattr(flow, "attempt", _fake_attempt("BOOKED", calls=calls))
+    held = RunLock(tmp_path / "state" / "run.lock")
+    assert held.acquire()
+    try:
+        assert main(["run", "--date", "2026-11-16", "--config", str(ready)]) == 1
+    finally:
+        held.release()
+    assert calls == []  # never reached the browser
+    log = (tmp_path / "logs" / "pbp-bot.log").read_text(encoding="utf-8")
+    assert RESULT_RE.search(log)["status"] == "LOCKED"
+    assert main(["run", "--date", "2026-11-16", "--config", str(ready)]) == 0 and len(calls) == 1
+
+
+def test_stale_lock_is_taken_over(tmp_path):
+    import os
+    import time
+    from pbp_bot.runlock import STALE_AFTER, RunLock
+    p = tmp_path / "run.lock"
+    p.write_text("pid=1")
+    old = time.time() - STALE_AFTER - 10
+    os.utime(p, (old, old))
+    with RunLock(p) as lk:
+        assert lk.acquire()
+    assert not p.exists()

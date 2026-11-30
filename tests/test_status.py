@@ -51,3 +51,20 @@ def test_paid_warning_shown(cfg):
     from decimal import Decimal
     cfg.max_charge, cfg.allow_paid_bookings = Decimal("3.00"), True
     assert "PAID BOOKINGS ENABLED" in render_status(cfg, [], None, datetime(2026, 11, 12, tzinfo=cfg.tz))
+
+
+def test_world_readable_env_is_flagged(cfg):
+    cfg.env_file_private = False
+    state, reasons = health(cfg, [], None)
+    assert state == "ATTENTION" and any("chmod 600" in r for r in reasons)
+
+
+def test_redaction_of_short_secrets(tmp_path):
+    import logging
+    from pbp_bot.reporting.logsetup import setup_logging
+    log = setup_logging(tmp_path, ["ab"], console=False)
+    log.info("value ab here")
+    for h in log.handlers:
+        h.flush()
+    assert "ab" not in (tmp_path / "pbp-bot.log").read_text().replace("***", "")
+    logging.getLogger("pbp").handlers.clear()

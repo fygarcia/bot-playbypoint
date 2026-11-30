@@ -37,6 +37,8 @@ def health(cfg: Config, runs: list[RunRecord], sched: SchedState | None) -> tupl
         reasons.append("account.player_name is empty")
     if not cfg.enabled_programs():
         reasons.append("no enabled programs")
+    if cfg.env_file_private is False:
+        reasons.append(f"{cfg.env_file} is readable by other users - run: chmod 600 {cfg.env_file}")
     if sched is not None and not sched.installed:
         reasons.append("OS scheduler entry not installed - run `uv run pbp-bot schedule install`")
     if runs and not runs[-1].ok:

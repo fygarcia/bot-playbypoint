@@ -19,7 +19,7 @@ class RedactFilter(logging.Filter):
 
     def __init__(self, secrets: list[str]):
         super().__init__()
-        self.secrets = [s for s in secrets if s and len(s) >= 3]
+        self.secrets = [s for s in secrets if s]  # every non-empty secret, however short
 
     def filter(self, record: logging.LogRecord) -> bool:
         if self.secrets:

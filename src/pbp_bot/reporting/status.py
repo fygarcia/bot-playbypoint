@@ -22,7 +22,8 @@ def _days(ds) -> str:
 
 
 def _run_line(r: RunRecord) -> str:
-    what = f"{r.program} {r.target}".strip()
+    who = f"[{r.profile}] " if r.profile and r.profile != "default" else ""
+    what = f"{who}{r.program} {r.target}".strip()
     return f"{r.started[:16].replace('T', ' ')} | {r.mode} | **{r.status}** | {what} | {r.detail}"
 
 
@@ -31,12 +32,21 @@ def health(cfg: Config, runs: list[RunRecord], sched: SchedState | None) -> tupl
     reasons = []
     if not cfg.config_path and not cfg.legacy:
         reasons.append("no config.toml - run `uv run pbp-bot init`")
-    if cfg.password_source == "missing":
+    if cfg.enabled_programs() and cfg.password_source == "missing":
         reasons.append("no password stored - run `uv run pbp-bot set-password`")
-    if not cfg.player_name:
+    extra = [p for p in cfg.enabled_profiles() if not p.is_default]
+    if cfg.enabled_programs() and not cfg.player_name:
         reasons.append("account.player_name is empty")
-    if not cfg.enabled_programs():
+    if not cfg.enabled_programs() and not extra:
         reasons.append("no enabled programs")
+    for p in extra:
+        if not p.cfg.email:
+            reasons.append(f"profile `{p.name}`: no login email (set {p.email_env})")
+        elif p.cfg.password_source == "missing":
+            reasons.append(f"profile `{p.name}`: no password (set {p.password_env} or "
+                           f"`uv run pbp-bot set-password --profile {p.name}`)")
+        if p.kind == "open_play" and not p.cfg.player_name:
+            reasons.append(f"profile `{p.name}`: player_name is empty")
     if cfg.env_file_private is False:
         reasons.append(f"{cfg.env_file} is readable by other users - run: chmod 600 {cfg.env_file}")
     if sched is not None and not sched.installed:
@@ -73,6 +83,24 @@ def render_status(cfg: Config, runs: list[RunRecord], sched: SchedState | None,
           "", "## Programs"]
     for p in cfg.programs:
         L.append(f"- {'✅' if p.enabled else '⏸️'} `{p.key}` {p.name} - sessions on {_days(p.target_weekdays)}")
+    extra = [p for p in cfg.profiles if not p.is_default]
+    if extra:
+        L += ["", "## Profiles"]
+        for p in extra:
+            pc, on = p.cfg, "✅" if p.enabled else "⏸️"
+            login = (f"login {pc.email or '(email not set: ' + p.email_env + ')'}, password {pc.password_source}")
+            if p.kind == "court":
+                c = p.court
+                what = (f"{c.sport} {' > '.join(c.courts)} on {_days(c.weekdays)} "
+                        f"{c.start:%H:%M}-{c.end:%H:%M}, {c.players} player(s) ({len(c.guests)} guest(s)) "
+                        f"at /book/{c.facility}")
+            else:
+                prog = pc.programs[0]
+                what = f"open play {prog.url} sessions on {_days(prog.target_weekdays)}"
+            L.append(f"- {on} `{p.name}` {p.kind}: {what}; books {pc.days_ahead} day(s) ahead at "
+                     f"{pc.booking_time}, retries every {pc.retry_seconds}s until {pc.retry_until}; {login}")
+        if cfg.profiles_file:
+            L.append(f"- extra profiles file: {cfg.profiles_file}")
     L += ["", "## Schedule",
           f"- Runs at {cfg.booking_time} club time on {_days(run_weekdays(cfg))}, booking "
           f"{cfg.days_ahead} day(s) ahead; retries every {cfg.retry_seconds}s until {cfg.retry_until}"]
@@ -83,7 +111,7 @@ def render_status(cfg: Config, runs: list[RunRecord], sched: SchedState | None,
                  f" - {sched.detail}" + (f" - next: {sched.next_run}" if sched.next_run else ""))
     L += ["", "### Next runs (computed)"]
     for run_at, p, tgt in next_runs(cfg, now, 7):
-        L.append(f"- {run_at:%a %Y-%m-%d %H:%M} -> `{p.key}` for {tgt:%a %Y-%m-%d}")
+        L.append(f"- {run_at:%a %Y-%m-%d %H:%M} -> `{p.label}` for {tgt:%a %Y-%m-%d}")
     L += ["", "## Last runs"]
     if not runs:
         L.append("- no runs recorded yet")

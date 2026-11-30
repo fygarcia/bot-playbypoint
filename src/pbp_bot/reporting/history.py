@@ -22,6 +22,7 @@ class RunRecord:
     total: str | None = None
     attempts: int = 0
     detail: str = ""
+    profile: str = ""        # profile name ("default" = top-level account); "" in old records
 
     @property
     def ok(self) -> bool:

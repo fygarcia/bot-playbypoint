@@ -4,6 +4,7 @@
   pbp-bot set-password --telegram   same for the optional Telegram bot token
   pbp-bot forget-password     remove it from the keychain and .env
   pbp-bot check-credentials   sign in once, headless; prints only OK / failed + the source
+  ... --profile NAME          the same for one [[profiles]] account (default: top-level account)
 """
 from __future__ import annotations
 
@@ -22,13 +23,24 @@ def add_parser(sub, common) -> None:
     ap.add_argument("--store", choices=["keychain", "env"], default="keychain",
                     help="keychain (default) or env (.env file fallback, chmod 600)")
     ap.add_argument("--telegram", action="store_true", help="store the Telegram bot token instead")
+    ap.add_argument("--profile", help="store it for this profile's account (see [[profiles]])")
     ap.set_defaults(func=cmd_set_password)
 
     fp = sub.add_parser("forget-password", parents=[common], help="delete the stored password from keychain and .env")
+    fp.add_argument("--profile", help="the profile whose password to forget")
     fp.set_defaults(func=cmd_forget)
 
     cc = sub.add_parser("check-credentials", parents=[common], help="test the sign-in (prints no secrets)")
+    cc.add_argument("--profile", help="check this profile's account (default: every enabled profile)")
     cc.set_defaults(func=cmd_check)
+
+
+def _account(cfg, name: str | None):
+    """(config view, password env var name) for --profile NAME, or the top-level account."""
+    if not name or name == "default":
+        return cfg, "PBP_PASSWORD"
+    prof = cfg.profile(name)
+    return prof.cfg, prof.password_env
 
 
 def _prompt_twice(label: str) -> str:
@@ -48,9 +60,10 @@ def cmd_set_password(args) -> int:
     if args.telegram:
         user, env_name, label = credentials.TELEGRAM_USER, "TELEGRAM_BOT_TOKEN", "Telegram bot token"
     else:
-        if not cfg.email:
-            raise SystemExit("set account.email in config.toml first (uv run pbp-bot init)")
-        user, env_name, label = cfg.email, "PBP_PASSWORD", f"PlayByPoint password for {cfg.email}"
+        acc, env_name = _account(cfg, args.profile)
+        if not acc.email:
+            raise SystemExit("set the account email first (config.toml, or the profile's email env var)")
+        user, label = acc.email, f"PlayByPoint password for {acc.email}"
     secret = _prompt_twice(label)
 
     if args.store == "keychain":
@@ -70,14 +83,24 @@ def cmd_set_password(args) -> int:
 
 def cmd_forget(args) -> int:
     cfg = load_config(args.env_file, args.config, need_secrets=False)
-    k = credentials.keyring_delete(cfg.email) if cfg.email else False
-    e = credentials.remove_env_secret(cfg.env_file, "PBP_PASSWORD")
+    acc, env_name = _account(cfg, args.profile)
+    k = credentials.keyring_delete(acc.email) if acc.email else False
+    e = credentials.remove_env_secret(cfg.env_file, env_name)
     print(f"keychain: {'removed' if k else 'nothing to remove'}; .env: {'removed' if e else 'nothing to remove'}")
     return 0
 
 
 def cmd_check(args) -> int:
     cfg = load_config(args.env_file, args.config, need_secrets=False)
+    if args.profile:
+        return _check_one(_account(cfg, args.profile)[0], args.profile)
+    names = [p.name for p in cfg.enabled_profiles()] or ["default"]
+    rcs = [_check_one(_account(cfg, n)[0], n) for n in names]
+    return max(rcs)
+
+
+def _check_one(cfg, name: str) -> int:
+    print(f"[{name}]", end=" ")
     if not cfg.email:
         print("FAIL: no account email configured (uv run pbp-bot init)")
         return 1

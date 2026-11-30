@@ -75,3 +75,37 @@ def test_cron_block_and_strip(spec, same_tz):
     assert "1 0 * * 0,1,2,3,4,6 cd " in block
     tab = "MAILTO=x\n" + block + "5 5 * * * other\n"
     assert linux._strip_block(tab, spec.name) == "MAILTO=x\n5 5 * * * other\n"
+
+
+@pytest.fixture
+def two_times(spec):
+    """00:01 every run day (open play) + 07:00 on Saturdays (Lotus court profile)."""
+    spec.slots = [(0, 1, [0, 1, 2, 3, 5, 6]), (7, 0, [5])]
+    spec.local_tz = "America/New_York"
+    return spec
+
+
+def test_local_triggers_several_times(two_times):
+    assert base.local_triggers(two_times, date(2026, 11, 29)) == {(0, 1): {0, 1, 2, 3, 5, 6}, (7, 0): {5}}
+
+
+def test_systemd_one_oncalendar_per_time(two_times):
+    _, timer = linux.render_units(two_times)
+    assert "OnCalendar=Mon,Tue,Wed,Thu,Sat,Sun *-*-* 00:01:00 America/New_York" in timer
+    assert "OnCalendar=Sat *-*-* 07:00:00 America/New_York" in timer
+    assert timer.count("OnCalendar=") == 2 and "(00:01, 07:00 America/New_York)" in timer
+
+
+def test_cron_windows_macos_several_times(two_times):
+    block = linux.render_cron(two_times)
+    assert "1 0 * * 0,1,2,3,4,6 cd " in block and "0 7 * * 6 cd " in block
+    x = windows.render(two_times)
+    assert x.count("<CalendarTrigger>") == 2 and "T07:00:00</StartBoundary>" in x
+    d = plistlib.loads(macos.render(two_times).encode())
+    assert {"Weekday": 6, "Hour": 7, "Minute": 0} in d["StartCalendarInterval"]
+    assert len(d["StartCalendarInterval"]) == 7
+
+
+def test_spec_without_slots_is_single_time(spec):
+    old = ScheduleSpec(spec.name, spec.command, spec.workdir, spec.log_path, spec.club_tz, 0, 1, [5])
+    assert old.run_slots() == [(0, 1, [5])] and old.times_label() == "00:01"

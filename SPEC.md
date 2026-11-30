@@ -37,6 +37,11 @@ the user's own computer (Windows, macOS, Linux) or a server.
 
 ## Operational
 - Retry every `retry_seconds` from the booking time until `retry_until` while not open.
+- Each profile has its own `booking_time`; the OS scheduler fires at every distinct time and a
+  scheduled run (no `--date` / `--until`) skips profiles whose window has not opened (or, when
+  another profile's window is open, has already closed). Lotus courts: 07:00 Eastern, 4 calendar
+  days ahead (the day is listed after midnight but locked behind a countdown until 07:00; the
+  countdown counts as `NOT_OPEN_YET`).
 - Each run: screenshot, `RESULT <STATUS> mode= program= target= total= attempts= ...` log
   line (format locked by tests; external monitors parse it), history record, STATUS.md,
   optional Telegram note.

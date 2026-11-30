@@ -42,7 +42,7 @@ def render(spec: ScheduleSpec, logged_off: bool = False) -> str:
     return f"""<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
-    <Description>bot-playbypoint: books PlayByPoint sessions at {spec.hour:02d}:{spec.minute:02d} {escape(spec.club_tz)} (club time)</Description>
+    <Description>bot-playbypoint: books PlayByPoint sessions at {spec.times_label()} {escape(spec.club_tz)} (club time)</Description>
   </RegistrationInfo>
   <Triggers>
 {chr(10).join(triggers)}

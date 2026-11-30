@@ -129,3 +129,10 @@ def test_unreadable_smart_selection_aborts(prof, monkeypatch):
 def test_no_smart_option_is_fine(prof, monkeypatch):
     res, _ = _run(prof, monkeypatch, query="?nosmart")
     assert res.status == "DRY_RUN_OK", res.detail
+
+
+def test_countdown_instead_of_slots_is_not_open_yet(prof, monkeypatch):
+    """Day listed but locked until 7:00 AM ET: retryable NOT_OPEN_YET, nothing clicked/booked."""
+    res, seen = _run(prof, monkeypatch, dry_run=False, query="?countdown")
+    assert res.status == "NOT_OPEN_YET", res.detail
+    assert "06h49m58s" in res.detail and seen == {}

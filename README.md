@@ -67,10 +67,19 @@ named by `PBP_PROFILES_FILE` (keep it out of git: `profiles.local.toml` is gitig
 Each profile has its own login: env `PBP_<NAME>_EMAIL` / `PBP_<NAME>_PASSWORD` (or set
 `email_env` / `password_env`), then the keychain (`set-password --profile NAME`), then `.env`.
 Each has its own `days_ahead`, `retry_until`, `retry_seconds`, run lock
-(`state/run-<name>.lock`), local booked state and history; one OS scheduler entry runs
-them all, so they share `booking_time`. A profile with a missing login logs
+(`state/run-<name>.lock`), local booked state and history, and its own `booking_time`.
+One OS scheduler entry runs them all: it fires at every distinct `booking_time` (one
+trigger / `OnCalendar` line per time, on the weekdays that time is needed), and a
+scheduled `pbp-bot run` only tries profiles whose window (`booking_time` .. `retry_until`)
+is open, so a 00:01 open-play profile and a 07:00 court profile coexist. `--date` or
+`--until` overrides that (manual runs at any hour). A profile with a missing login logs
 `RESULT ERROR ... profile=<name>` and never blocks the others. Plans that are not open
 yet are retried round-robin, so one profile waiting never delays another.
+
+Lotus Racquet Center courts open at **7:00 AM Eastern, 4 calendar days ahead**
+(`booking_time = "07:00"`): the new day may appear in the date strip after midnight, but
+its slots stay locked behind a "Booking for this day will open in: HH h : MM m : SS s"
+countdown until 07:00. The bot treats that countdown as `NOT_OPEN_YET` and keeps retrying.
 
 Court flow (verified on the live site, Nov 2026): date strip -> type -> two 30-min slots
 (`Time Selected: ...` checked; waitlist `+` slots never clicked) -> preferred court ->

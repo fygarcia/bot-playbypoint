@@ -158,7 +158,10 @@ Ask the human for the profile's login email (or env var), facility slug, weekday
 court preference list and guest names; write the `[[profiles]]` table (config.toml or a
 gitignored `profiles.local.toml` named by `PBP_PROFILES_FILE`). The password: the human runs
 `uv run pbp-bot set-password --profile NAME`, or a server sets `PBP_<NAME>_PASSWORD` in its
-env file. Test: `uv run pbp-bot run --dry-run --profile NAME --date YYYY-MM-DD --capture`
+env file. Lotus courts unlock at 07:00 Eastern, 4 calendar days ahead (the day shows in the
+strip after midnight but stays locked behind a countdown until 07:00): use
+`booking_time = "07:00"`, `retry_until = "07:10"`. Profiles may use different booking times;
+the scheduler fires at each one and `run` only tries profiles that are due. Test: `uv run pbp-bot run --dry-run --profile NAME --date YYYY-MM-DD --capture`
 (expect `DRY_RUN_OK`, `NOT_OPEN_YET`, `ALREADY_BOOKED` or `NO_COURT`).
 
 ## Reference

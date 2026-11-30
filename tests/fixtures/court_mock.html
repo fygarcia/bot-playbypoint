@@ -1,7 +1,8 @@
 <!doctype html>
 <!-- Offline imitation of the PlayByPoint court booking widget (Lotus walkthrough, Nov 29 2026).
      Used only by tests/test_court_flow_mock.py. Query: ?price=12.50 adds a paid line,
-     ?courts=2,4 limits listed courts, ?nosmart hides the smart-selection checkbox. -->
+     ?courts=2,4 limits listed courts, ?nosmart hides the smart-selection checkbox,
+     ?countdown shows the 'will open in' countdown instead of time slots (day listed, still locked). -->
 <html><head><style>
   button { text-transform: uppercase; background: rgb(255,255,255); color: rgb(51,51,51); border: 1px solid rgb(200,200,200); }
   button.sel { background: rgb(114,150,194); color: rgb(255,255,255); }
@@ -60,6 +61,7 @@ function fmt(m) { const h = Math.floor(m / 60), mm = m % 60; return ((h % 12) ||
 function render() {
   const s = document.getElementById('slots'); s.innerHTML = '';
   if (type !== 'Pickleball') return;
+  if (q.has('countdown')) { s.textContent = 'Booking for this day will open in: 06 h : 49 m : 58 s'; return; }
   SLOTS.forEach((lb, i) => s.appendChild(mk(lb, lb.endsWith('+') ? 'wait' : (slots.includes(i) ? 'sel' : ''), () => {
     if (lb.endsWith('+')) { window.clickedWaitlist = true; return; }
     slots = slots.includes(i) ? slots.filter(x => x !== i) : [...slots, i].sort(); render(); })));

@@ -154,3 +154,72 @@ def test_scheduler_time_of_court_only_config(tmp_path):
     p.write_text(COURT + 'booking_time = "00:03"\nretry_until = "00:12"\n')
     spec = build_spec(load_config(config_file=str(p), need_secrets=False), "uv")
     assert (spec.hour, spec.minute, spec.club_weekdays) == (0, 3, [5])
+
+
+# ---- booking-window gating: one timer fires at 00:01 (open play) and 07:00 (court) ----
+def _at(monkeypatch, multi, hh, mm, day=28):
+    from datetime import datetime
+    cfg = load_config(config_file=str(multi))
+    monkeypatch.setattr("pbp_bot.commands.run.now_in",
+                        lambda c: datetime(2026, 11, day, hh, mm, tzinfo=cfg.tz))
+
+
+@pytest.fixture
+def court_at_7(multi):
+    multi.write_text(multi.read_text() + 'booking_time = "07:00"\nretry_until = "07:10"\n')
+    return multi
+
+
+def test_midnight_run_skips_court_profile_until_7(monkeypatch, court_at_7, tmp_path):
+    calls = []
+    _fakes(monkeypatch, calls, "BOOKED", ("BOOKED",))
+    _at(monkeypatch, court_at_7, 0, 1)
+    assert main(["run", "--config", str(court_at_7)]) == 0
+    assert calls == [("open", "morning", "2026-11-30", False)]  # no court attempt, no long wait
+    log = (tmp_path / "logs" / "pbp-bot.log").read_text(encoding="utf-8")
+    assert "skip partner" in log and "booking opens at 07:00" in log
+    assert not (tmp_path / "state" / "run-partner.lock").exists()
+
+
+def test_7am_run_books_court_and_skips_closed_open_play(monkeypatch, court_at_7, tmp_path):
+    calls = []
+    _fakes(monkeypatch, calls, "BOOKED", ("BOOKED",))
+    _at(monkeypatch, court_at_7, 7, 0)
+    assert main(["run", "--config", str(court_at_7)]) == 0
+    assert calls == [("court", "partner", "2026-12-02", False)]
+
+
+def test_timer_slightly_early_still_counts(monkeypatch, court_at_7, tmp_path):
+    calls = []
+    _fakes(monkeypatch, calls, "BOOKED", ("BOOKED",))
+    _at(monkeypatch, court_at_7, 6, 59)
+    assert main(["run", "--config", str(court_at_7)]) == 0
+    assert calls == [("court", "partner", "2026-12-02", False)]
+
+
+def test_only_skipped_profiles_is_nothing_to_do(monkeypatch, court_at_7, tmp_path):
+    calls = []
+    _fakes(monkeypatch, calls)
+    _at(monkeypatch, court_at_7, 0, 1)
+    assert main(["run", "--profile", "partner", "--config", str(court_at_7)]) == 0 and calls == []
+    assert "RESULT NOTHING_TO_DO run_day=Sat 2026-11-28" in _results(tmp_path)[-1]
+    rec = History(load_config(config_file=str(court_at_7)).history_file).load()[-1]
+    assert rec.status == "NOTHING_TO_DO" and "booking opens at 07:00" in rec.detail
+
+
+def test_date_or_until_overrides_the_window(monkeypatch, court_at_7, tmp_path):
+    calls = []
+    _fakes(monkeypatch, calls)
+    _at(monkeypatch, court_at_7, 0, 1)
+    assert main(["run", "--dry-run", "--profile", "partner", "--date", "2026-12-02",
+                 "--config", str(court_at_7)]) == 0
+    assert main(["run", "--dry-run", "--until", "00:02", "--config", str(court_at_7)]) == 0
+    assert [c[:2] for c in calls] == [("court", "partner"), ("open", "morning"), ("court", "partner")]
+
+
+def test_daytime_manual_run_still_tries_once(monkeypatch, court_at_7, tmp_path):
+    calls = []
+    _fakes(monkeypatch, calls)
+    _at(monkeypatch, court_at_7, 14, 0)
+    assert main(["run", "--dry-run", "--config", str(court_at_7)]) == 0
+    assert calls == [("open", "morning", "2026-11-30", True), ("court", "partner", "2026-12-02", True)]

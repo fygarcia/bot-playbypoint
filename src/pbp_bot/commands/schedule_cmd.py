@@ -25,8 +25,9 @@ def cmd_schedule(args) -> int:
     win_opts = {"logged_off": args.windows_logged_off} if sys.platform.startswith("win") else {}
 
     if args.action == "show":
-        print(f"Club time: {cfg.booking_time} {cfg.timezone} on "
-              f"{', '.join(DAY[d] for d in spec.club_weekdays) or '(no enabled programs)'}")
+        for hh, mm, days in spec.run_slots():  # one line per booking time
+            print(f"Club time: {hh:02d}:{mm:02d} {cfg.timezone} on "
+                  f"{', '.join(DAY[d] for d in days) or '(no enabled programs)'}")
         for (hh, mm), days in sorted(local_triggers(spec).items()):
             print(f"This computer: {hh:02d}:{mm:02d} local on {', '.join(DAY[d] for d in sorted(days))}")
         print(f"Command: {' '.join(spec.command)}\n")

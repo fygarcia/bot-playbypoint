@@ -164,16 +164,33 @@ class Widget:
     def find(self, pred) -> list[dict]:
         return [b for b in self.buttons() if pred(b)]
 
-    def wait_for(self, pred, what: str, timeout_ms: int = 15_000) -> list[dict]:
+    def wait_for(self, pred, what: str, timeout_ms: int = 15_000, stop=None) -> list[dict]:
+        """Wait until some button matches `pred` and return the matches.
+
+        `stop` (optional, no-arg callable): when it returns True while nothing matches,
+        stop waiting and return [] (e.g. the page shows a 'not open yet' countdown).
+        """
         waited = 0
         while True:
             found = self.find(pred)
+            if not found and stop is not None and stop():
+                return []
             if found or waited >= timeout_ms:
                 if not found:
                     raise RuntimeError(f"{what} not found on the booking page")
                 return found
             _pause(self.page, 500)
             waited += 500
+
+
+def _countdown_stop(w: Widget):
+    """A wait_for `stop` callback: True once the page shows the 'will open in' countdown."""
+    return lambda: P.booking_countdown(w.text()) is not None
+
+
+def _countdown_detail(w: Widget, target: date) -> str:
+    left = P.booking_countdown(w.text()) or "countdown"
+    return f"{P.date_button_label(target)} listed but booking not open yet (opens in {left})"
 
 
 def _name(b: dict) -> str:
@@ -256,7 +273,10 @@ def select_date_time_court(w: Widget, prof, target: date) -> tuple[str | None, s
     w.rec.step(w.page, "date-selected")
 
     # Type toggle ('Clay' / 'Hard' / 'Pickleball'): courts only show after choosing it.
-    typ = w.wait_for(lambda b: _name(b).lower() == c.sport.lower(), f"type button {c.sport!r}")
+    typ = w.wait_for(lambda b: _name(b).lower() == c.sport.lower(), f"type button {c.sport!r}",
+                     stop=_countdown_stop(w))
+    if not typ:  # the day is listed but still locked (countdown instead of the widget)
+        return NOT_OPEN, _countdown_detail(w, target), ""
     types = [(_name(b), b["sig"]) for b in w.buttons() if _name(b).lower() in TYPES | {c.sport.lower()}]
     sel = P.odd_one_out(types)
     if not (sel and sel.lower() == c.sport.lower()):  # a second click could toggle it off
@@ -264,7 +284,13 @@ def select_date_time_court(w: Widget, prof, target: date) -> tuple[str | None, s
     w.rec.step(w.page, "type-selected")
 
     # Time slots: 30-min buttons. Waitlist buttons ('+' or red outline) never count.
-    slot_btns = w.wait_for(lambda b: P.parse_slot(_name(b)) is not None, "time slots")
+    # A day that is listed but not bookable yet shows a countdown instead of any slot
+    # ('Booking for this day will open in: 06 h : 49 m : 58 s', 7:00 AM ET at Lotus):
+    # that is "not open yet" (retryable), never NO_COURT or an error.
+    slot_btns = w.wait_for(lambda b: P.parse_slot(_name(b)) is not None, "time slots",
+                           stop=_countdown_stop(w))
+    if not slot_btns:
+        return NOT_OPEN, _countdown_detail(w, target), ""
     labels = []
     for b in slot_btns:
         s = P.parse_slot(_name(b))

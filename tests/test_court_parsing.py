@@ -163,3 +163,11 @@ def test_find_booking_ignores_a_neighbouring_cards_date():
     assert P.find_booking(two, date(2026, 12, 9), time(19), time(20))
     cancelled = two.replace("05:00 PM - 06:00 PM STATUS Booked", "05:00 PM - 06:00 PM STATUS Cancelled")
     assert not P.find_booking(cancelled, WED, FIVE, SIX)
+
+
+def test_booking_countdown():
+    live = "Select Time Booking for this day will open in: 06 h : 49 m : 58 s Select Detail"
+    assert P.booking_countdown(live) == "06h49m58s"
+    assert P.booking_countdown("BOOKING FOR THIS DAY WILL OPEN IN: 0 h : 5 m : 3 s") == "00h05m03s"
+    assert P.booking_countdown("Booking for this day will open in:") == "countdown"
+    assert P.booking_countdown("Select Time 5-5:30PM 5:30-6PM") is None

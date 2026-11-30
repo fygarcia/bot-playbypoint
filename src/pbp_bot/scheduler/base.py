@@ -3,13 +3,13 @@ from __future__ import annotations
 
 import shutil
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from ..config import PROJECT_DIR, Config, parse_hhmm
-from ..schedule import run_weekdays
+from ..schedule import run_slots, run_weekdays
 
 
 @dataclass
@@ -19,10 +19,21 @@ class ScheduleSpec:
     workdir: Path
     log_path: Path                  # stdout/stderr of scheduled runs (launchd/cron)
     club_tz: str
-    hour: int                       # booking time, club timezone
+    hour: int                       # earliest booking time, club timezone
     minute: int
-    club_weekdays: list[int]        # 0=Mon, club timezone
+    club_weekdays: list[int]        # 0=Mon, club timezone: every day with any run
     local_tz: str | None = None     # None = this computer's zone (tests pin a zone here)
+    # Every (hour, minute, club weekdays) the scheduler fires at. Empty = the single
+    # slot (hour, minute, club_weekdays) above (backward compatible).
+    slots: list[tuple[int, int, list[int]]] = field(default_factory=list)
+
+    def run_slots(self) -> list[tuple[int, int, list[int]]]:
+        """Every firing slot as (hour, minute, club weekdays), earliest first."""
+        return sorted(self.slots) if self.slots else [(self.hour, self.minute, list(self.club_weekdays))]
+
+    def times_label(self) -> str:
+        """'00:01' or '00:01, 07:00' (club time) for descriptions and messages."""
+        return ", ".join(f"{h:02d}:{m:02d}" for h, m, _ in self.run_slots())
 
 
 @dataclass
@@ -39,18 +50,23 @@ def build_spec(cfg: Config, uv_path: str | None = None) -> ScheduleSpec:
     cmd = [uv, "run", "--project", str(PROJECT_DIR), "pbp-bot", "run"]
     if cfg.config_path:
         cmd += ["--config", str(cfg.config_path)]
-    # One OS scheduler entry serves every profile, so they must share the start time
-    # (each profile still has its own weekdays / days_ahead / retry window).
+    # One OS scheduler entry serves every profile. Profiles may use different booking
+    # times: the entry then gets one trigger per time, each on the weekdays a profile
+    # with that time runs (`pbp-bot run` skips profiles whose window is not open yet).
     # Only profiles that really run count (a court-only config may ignore [booking]).
-    times = {p.cfg.booking_time for p in cfg.enabled_profiles()} or {cfg.booking_time}
-    if len(times) > 1:
-        raise SystemExit(f"profiles use different booking_time values ({', '.join(sorted(times))}); "
-                         "the built-in scheduler needs one time. Use the same booking_time, or run "
-                         "`pbp-bot run --profile NAME` from your own scheduler per profile.")
-    t = parse_hhmm(next(iter(times)), "booking_time")
+    by_time = run_slots(cfg)
+    slots = []
+    for hhmm, days in by_time.items():
+        t = parse_hhmm(hhmm, "booking_time")
+        slots.append((t.hour, t.minute, days))
+    if not slots:  # nothing enabled: keep the old single (empty) slot for `show`
+        t = parse_hhmm(cfg.booking_time, "booking_time")
+        slots = [(t.hour, t.minute, [])]
+    first = slots[0]
     return ScheduleSpec(name=cfg.task_name, command=cmd, workdir=PROJECT_DIR,
                         log_path=(cfg.logs / "scheduler.out").resolve(), club_tz=cfg.timezone,
-                        hour=t.hour, minute=t.minute, club_weekdays=run_weekdays(cfg))
+                        hour=first[0], minute=first[1], club_weekdays=run_weekdays(cfg),
+                        slots=slots)
 
 
 def local_triggers(spec: ScheduleSpec, ref: date | None = None) -> dict[tuple[int, int], set[int]]:
@@ -62,14 +78,15 @@ def local_triggers(spec: ScheduleSpec, ref: date | None = None) -> dict[tuple[in
     ref = ref or date.today()
     tz = ZoneInfo(spec.club_tz)
     out: dict[tuple[int, int], set[int]] = {}
-    for w in spec.club_weekdays:
-        d = ref + timedelta(days=(w - ref.weekday()) % 7)
-        club_dt = datetime(d.year, d.month, d.day, spec.hour, spec.minute, tzinfo=tz)
-        if spec.local_tz:
-            local = club_dt.astimezone(ZoneInfo(spec.local_tz))
-        else:
-            local = datetime.fromtimestamp(club_dt.timestamp())  # OS local rules for that instant
-        out.setdefault((local.hour, local.minute), set()).add(local.weekday())
+    for hour, minute, weekdays in spec.run_slots():  # one entry per club booking time
+        for w in weekdays:
+            d = ref + timedelta(days=(w - ref.weekday()) % 7)
+            club_dt = datetime(d.year, d.month, d.day, hour, minute, tzinfo=tz)
+            if spec.local_tz:
+                local = club_dt.astimezone(ZoneInfo(spec.local_tz))
+            else:
+                local = datetime.fromtimestamp(club_dt.timestamp())  # OS local rules for that instant
+            out.setdefault((local.hour, local.minute), set()).add(local.weekday())
     return out
 
 

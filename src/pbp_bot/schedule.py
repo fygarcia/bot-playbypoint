@@ -9,8 +9,9 @@ Example (days_ahead=2, morning=Mon-Fri, weekend=Sat):
   Fri run -> nothing (no program targets Sunday).
 
 Profiles (profiles.py) each carry their own days_ahead / weekdays, so one run may book
-for several accounts: e.g. a court profile with days_ahead=4 and weekdays=[Wed] makes
-the Saturday 00:01 run also reserve the court for the following Wednesday.
+for several accounts: e.g. a court profile with days_ahead=4, weekdays=[Wed] and
+booking_time 07:00 (Lotus) reserves the court on Saturday 07:00 for the following
+Wednesday, while an open-play profile keeps its 00:01 run (see due_plans).
 The plain plan_all / plan_for / program_for_target functions keep working on the
 top-level (default profile) programs exactly as before.
 """
@@ -74,6 +75,21 @@ def run_weekdays(cfg: Config) -> list[int]:
     for prof in _profiles(cfg):
         days |= profile_run_weekdays(prof)
     return sorted(days)
+
+
+def run_slots(cfg: Config) -> dict[str, list[int]]:
+    """{booking_time 'HH:MM': sorted club weekdays} the OS scheduler must fire at.
+
+    Profiles may use different booking times (e.g. open play at 00:01, Lotus courts at
+    07:00); each time only fires on the weekdays a profile with that time really runs.
+    """
+    slots: dict[str, set[int]] = {}
+    for prof in _profiles(cfg):
+        days = profile_run_weekdays(prof)
+        if days:
+            hhmm = parse_hhmm(prof.cfg.booking_time, "booking_time").strftime("%H:%M")
+            slots.setdefault(hhmm, set()).update(days)
+    return {t: sorted(d) for t, d in sorted(slots.items())}
 
 
 # --------------------------------------------------------------------------- profile plans
@@ -146,6 +162,59 @@ def next_runs(cfg: Config, now: datetime, count: int = 7) -> list[tuple[datetime
         day += timedelta(days=1)
     out.sort(key=lambda r: r[0])  # stable: same time keeps profile order
     return out[:count]
+
+
+# --------------------------------------------------------------------------- run windows
+EARLY_GRACE = timedelta(minutes=2)  # a timer that fires a little early still counts as due
+
+
+def booking_window(prof, now: datetime) -> tuple[datetime, datetime]:
+    """(opens, closes) of `prof`'s booking window on now's club day.
+
+    opens = booking_time minus EARLY_GRACE, closes = retry_until (club timezone).
+    """
+    now = now.astimezone(prof.cfg.tz)
+    t0 = parse_hhmm(prof.cfg.booking_time, "booking_time")
+    t1 = parse_hhmm(prof.cfg.retry_until, "retry_until")
+    day = now.replace(second=0, microsecond=0)
+    opens = day.replace(hour=t0.hour, minute=t0.minute) - EARLY_GRACE
+    closes = day.replace(hour=t1.hour, minute=t1.minute)
+    return opens, closes
+
+
+def window_state(prof, now: datetime) -> str:
+    """'before' (booking_time not reached), 'open' (inside the retry window) or 'after'."""
+    opens, closes = booking_window(prof, now)
+    if now < opens:
+        return "before"
+    return "open" if now < closes else "after"
+
+
+def due_plans(plans: list[Plan], now: datetime) -> tuple[list[Plan], list[tuple[Plan, str]]]:
+    """Split a scheduled run's plans into (due, [(skipped plan, reason)]).
+
+    One OS timer may fire at several times (e.g. 00:01 for an open-play profile and
+    07:00 for a court profile), and every firing plans all profiles for the day, so:
+      * a profile whose booking_time has not come yet is skipped (never sits in the
+        browser for hours waiting for its window);
+      * when some profile's window is open right now, profiles whose window already
+        closed are skipped too (that firing belongs to the other profile);
+      * otherwise (nothing open: e.g. a manual daytime `pbp-bot run`) profiles past
+        their window keep the old behaviour: one attempt each.
+    Callers skip this filter for --date / --until runs (manual tests at any hour).
+    """
+    states = [(pl, window_state(pl.profile, now)) for pl in plans]
+    any_open = any(st == "open" for _, st in states)
+    due, skipped = [], []
+    for pl, st in states:
+        if st == "before":
+            skipped.append((pl, f"booking opens at {pl.profile.cfg.booking_time}"))
+        elif st == "after" and any_open:
+            skipped.append((pl, f"window {pl.profile.cfg.booking_time}-{pl.profile.cfg.retry_until} "
+                                "already closed; this run is for another profile"))
+        else:
+            due.append(pl)
+    return due, skipped
 
 
 def card_labels(target: date) -> tuple[str, str]:

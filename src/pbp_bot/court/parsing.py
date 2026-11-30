@@ -9,6 +9,9 @@ Lotus Racquet Center booking page (walkthrough of Nov 29, 2026):
   time selected  'Time Selected: 5:00 PM - 6:00 PM'
   courts         'PICKLEBALL 2' (CSS uppercase; the DOM may say 'Pickleball 2')
   checkout       'Time: Wednesday, Dec 02, 5:00 PM - 6:00 PM' and '$ 0.00' amounts
+  countdown      'Booking for this day will open in: 06 h : 49 m : 58 s' (live check Nov 30,
+                 2026: the new day is in the strip after midnight but its slots stay locked
+                 until 7:00 AM Eastern; no time buttons are shown meanwhile)
 """
 from __future__ import annotations
 
@@ -256,6 +259,26 @@ def confirmation_number(text: str) -> str | None:
     """'Confirmation Number RESAABA34B098' -> 'RESAABA34B098'."""
     m = _CONFIRMATION.search(norm(text))
     return m.group(1) if m else None
+
+
+_COUNTDOWN = re.compile(
+    r"booking\s+for\s+this\s+day\s+will\s+open\s+in\s*:?\s*"
+    r"(?:(\d+)\s*h\s*:?\s*)?(?:(\d+)\s*m\s*:?\s*)?(?:(\d+)\s*s)?", re.I)
+
+
+def booking_countdown(text: str) -> str | None:
+    """The 'not open yet' countdown shown instead of time buttons, or None.
+
+    'Booking for this day will open in: 06 h : 49 m : 58 s' -> '06h49m58s'
+    (just 'countdown' when the numbers cannot be read).
+    """
+    m = _COUNTDOWN.search(norm(text))
+    if not m:
+        return None
+    h, mi, se = m.groups()
+    if h is None and mi is None and se is None:
+        return "countdown"
+    return f"{int(h or 0):02d}h{int(mi or 0):02d}m{int(se or 0):02d}s"
 
 
 # --------------------------------------------------------------------------- button state

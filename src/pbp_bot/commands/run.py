@@ -1,7 +1,9 @@
 """`pbp-bot run` (the default): book today's planned session(s) / court(s), with retries.
 
-Flow: plan every enabled profile for today (or --profile / --date overrides) -> take
-each profile's run lock -> local-state check -> attempt() each pending plan in turn
+Flow: plan every enabled profile for today (or --profile / --date overrides) -> drop
+profiles whose booking window is not open now (scheduled runs only; see
+schedule.due_plans: one timer can fire at 00:01 for one profile and 07:00 for another)
+-> take each profile's run lock -> local-state check -> attempt() each pending plan in turn
 (round-robin, so one profile still waiting for its date to open never delays another)
 until it is not retryable or that profile's retry deadline passes -> record
 state/history -> notify. After all plans, STATUS.md is regenerated.
@@ -23,7 +25,7 @@ from ..notifier import make_notifier
 from ..runlock import RunLock
 from ..reporting.history import History, RunRecord
 from ..reporting.logsetup import setup_logging
-from ..schedule import Plan, now_in, plan_for_date, plan_profiles
+from ..schedule import Plan, due_plans, now_in, plan_for_date, plan_profiles
 from .status_cmd import write_status_file
 
 log = logging.getLogger("pbp")
@@ -112,9 +114,19 @@ def cmd_run(args) -> int:
             plans = [p for p in plans if p.profile.kind == "open_play"][:1]
             plans = [Plan(p.profile, p.profile.cfg.program(args.program).key, p.target,
                           p.profile.cfg.program(args.program)) for p in plans]
+    skipped = []
+    if not args.date and not args.until:
+        # Scheduled-style run: only profiles whose booking window is open now. An explicit
+        # --date or --until is a manual run and overrides this (dry-runs at any hour).
+        plans, skipped = due_plans(plans, start)
+        for pl, why in skipped:
+            log.info("skip %s target=%s profile=%s: %s (now %s)", pl.label, pl.target,
+                     pl.profile.name, why, start.strftime("%H:%M"))
     if not plans:
         log.info("RESULT NOTHING_TO_DO run_day=%s", start.strftime("%a %Y-%m-%d"))
-        record("NOTHING_TO_DO", detail=f"no program for run day {start:%a}")
+        detail = (f"not due at {start:%H:%M}: " + "; ".join(f"{p.profile.name} {w}" for p, w in skipped)
+                  if skipped else f"no program for run day {start:%a}")
+        record("NOTHING_TO_DO", detail=detail)
         write_status_file(cfg)
         return 0
 

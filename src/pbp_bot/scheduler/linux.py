@@ -28,8 +28,14 @@ def _exec_line(argv: list[str]) -> str:
     return " ".join(f'"{a}"' if (" " in a or not a) else a for a in argv)
 
 
+def on_calendar_lines(spec: ScheduleSpec) -> list[str]:
+    """One OnCalendar= line per booking time (club zone, so no DST drift)."""
+    return [f"OnCalendar={','.join(DAY[d] for d in sorted(days))} *-*-* {h:02d}:{m:02d}:00 {spec.club_tz}"
+            for h, m, days in spec.run_slots() if days]
+
+
 def render_units(spec: ScheduleSpec) -> tuple[str, str]:
-    days = ",".join(DAY[d] for d in sorted(spec.club_weekdays))
+    calendars = "\n".join(on_calendar_lines(spec))
     service = f"""[Unit]
 Description=bot-playbypoint booking run
 
@@ -39,10 +45,10 @@ WorkingDirectory={spec.workdir}
 ExecStart={_exec_line(spec.command)}
 """
     timer = f"""[Unit]
-Description=bot-playbypoint schedule ({spec.hour:02d}:{spec.minute:02d} {spec.club_tz})
+Description=bot-playbypoint schedule ({spec.times_label()} {spec.club_tz})
 
 [Timer]
-OnCalendar={days} *-*-* {spec.hour:02d}:{spec.minute:02d}:00 {spec.club_tz}
+{calendars}
 AccuracySec=1s
 Persistent=false
 
@@ -54,7 +60,7 @@ WantedBy=timers.target
 
 def render_cron(spec: ScheduleSpec) -> str:
     lines = [BEGIN.format(name=spec.name),
-             f"# times are this computer's local time for {spec.hour:02d}:{spec.minute:02d} {spec.club_tz}"]
+             f"# times are this computer's local time for {spec.times_label()} {spec.club_tz}"]
     cmd = " ".join(shlex.quote(a) for a in spec.command)
     for (hh, mm), days in sorted(local_triggers(spec).items()):
         dow = ",".join(str(n) for n in sorted((d + 1) % 7 for d in days))  # cron: 0 = Sunday

@@ -4,8 +4,12 @@
 # Logins (never in this file): PBP_PARTNER_EMAIL / PBP_PARTNER_PASSWORD in the
 # environment / server env file, or `uv run pbp-bot set-password --profile partner`.
 #
-# Lotus Racquet Center (verified Nov 2026): a day opens 4 days ahead, so a run on
-# Saturday 00:01 club time books the following Wednesday.
+# Lotus Racquet Center (verified live Nov 30, 2026): court bookings open at 7:00 AM
+# Eastern, 4 calendar days ahead. The new day may already appear in the date strip
+# after midnight, but its slots stay locked (a 'Booking for this day will open in'
+# countdown) until 07:00. So a run on Saturday 07:00 club time books the following
+# Wednesday. Other profiles (e.g. open play at 00:01) may keep their own booking_time:
+# the scheduler fires at each time and `pbp-bot run` only tries profiles that are due.
 
 [[profiles]]
 name = "partner"
@@ -18,6 +22,6 @@ end = "18:00"
 courts = ["Pickleball 1", "Pickleball 3"]  # court 1, else court 3; never another court
 guests = ["Guest Name"]                    # 2 players: account holder + this guest
 days_ahead = 4
-booking_time = "00:01"
-retry_until = "00:10"
+booking_time = "07:00"                     # Lotus courts unlock at 7:00 AM Eastern
+retry_until = "07:10"
 retry_seconds = 20

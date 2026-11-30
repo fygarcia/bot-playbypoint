@@ -158,14 +158,17 @@ def test_duplicate_profile_names(tmp_path):
         load_config(config_file=str(p), need_secrets=False)
 
 
-def test_scheduler_needs_one_booking_time(multi):
+def test_scheduler_supports_several_booking_times(multi):
     from pbp_bot.scheduler.base import build_spec
     cfg = load_config(config_file=str(multi), need_secrets=False)
-    assert 5 in build_spec(cfg, "uv").club_weekdays
-    multi.write_text(multi.read_text() + 'booking_time = "00:05"\nretry_until = "00:20"\n')
+    spec = build_spec(cfg, "uv")
+    assert 5 in spec.club_weekdays and spec.run_slots() == [(0, 1, [0, 1, 2, 3, 5, 6])]
+    # Court profile at 07:00 (Lotus): a second trigger, only on its own run day (Sat).
+    multi.write_text(multi.read_text() + 'booking_time = "07:00"\nretry_until = "07:10"\n')
     cfg = load_config(config_file=str(multi), need_secrets=False)
-    with pytest.raises(SystemExit, match="different booking_time"):
-        build_spec(cfg, "uv")
+    spec = build_spec(cfg, "uv")
+    assert spec.run_slots() == [(0, 1, [0, 1, 2, 3, 5, 6]), (7, 0, [5])]
+    assert (spec.hour, spec.minute) == (0, 1) and spec.times_label() == "00:01, 07:00"
 
 
 def test_bundled_court_example_loads(monkeypatch, tmp_path):

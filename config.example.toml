@@ -40,8 +40,9 @@ enabled = false                      # set true to book it too
 # OPTIONAL extra accounts / booking kinds. The tables above are the "default" profile.
 # Logins: env PBP_<NAME>_EMAIL / PBP_<NAME>_PASSWORD (or email_env / password_env below),
 # then the keychain (uv run pbp-bot set-password --profile NAME), then .env.
-# Every profile shares [safety] and booking_time (one OS scheduler entry), but has its
-# own days_ahead / retry window / lock / state. Full court example: examples/court-profile.toml
+# Every profile shares [safety], but has its own booking_time / days_ahead / retry
+# window / lock / state. One OS scheduler entry fires at every distinct booking_time;
+# a run only tries profiles whose window is open. Full court example: examples/court-profile.toml
 #
 # [[profiles]]
 # name = "partner"                   # a-z 0-9 - _ ; used in logs, state, env var names
@@ -54,8 +55,10 @@ enabled = false                      # set true to book it too
 # end = "18:00"
 # courts = ["Pickleball 1", "Pickleball 3"]   # preference order; nothing else is booked
 # guests = ["Guest Name"]            # added as guest players (players = 1 + guests)
-# days_ahead = 4                     # Sat 00:01 run -> the next Wednesday
-# retry_until = "00:10"
+# days_ahead = 4                     # Sat 07:00 run -> the next Wednesday
+# booking_time = "07:00"             # Lotus courts unlock at 7:00 AM Eastern (day listed
+#                                    # after midnight, slots locked until 07:00)
+# retry_until = "07:10"
 # retry_seconds = 20
 # # email_env = "PBP_PARTNER_EMAIL"  # defaults shown; email = "..." also accepted (non-secret)
 # # password_env = "PBP_PARTNER_PASSWORD"

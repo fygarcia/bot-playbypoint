@@ -1,59 +1,79 @@
 # bot-playbypoint
 
-Headless auto-booker for Patch Reef open play on PlayByPoint (see `STEPS.md`, `SPEC.md`).
-Runs on Linux (Debian) with Python 3.12 + Playwright Chromium, managed by `uv`.
+Books **free** PlayByPoint open-play sessions automatically, the moment they open
+(for example at 00:01 club time, two days ahead), on Windows, macOS or Linux.
 
-## Install
+- Works for any PlayByPoint club/program: everything personal lives in `config.toml`.
+- Your password is typed once by you into a hidden prompt and kept in the OS keychain.
+- Hard safety: it clicks CONFIRM only if the total is exactly **$0.00** and exactly one
+  session is selected; it never joins a waitlist and never books the same date twice.
+- `pbp-bot status` shows at a glance what is enabled, the schedule, the last runs and errors.
+
+> Using an AI coding agent (Claude Code, Codex, Cursor...)? Point it at **AGENTS.md**.
+
+## Quick start
+
+**macOS / Linux**
 ```bash
-curl -LsSf https://astral.sh/uv/install.sh | sh     # if uv missing
-cd bot-playbypoint
-uv sync --frozen
-uv run playwright install --with-deps chromium       # full Chromium + OS libs (root/sudo for deps)
+git clone https://github.com/<owner>/bot-playbypoint.git && cd bot-playbypoint
+./setup.sh
 ```
-> Full Chromium is required: Playwright's lightweight *headless shell* gets stuck on the
-> site's Cloudflare check. The code launches `channel="chromium"` in headless mode.
+**Windows (PowerShell)**
+```powershell
+git clone https://github.com/<owner>/bot-playbypoint.git; cd bot-playbypoint
+powershell -ExecutionPolicy Bypass -File .\setup.ps1
+```
+The setup installs `uv`, Python packages and Chromium, then walks you through:
+`init` (your email, player name, program links, days) -> `set-password` (hidden) ->
+`check-credentials` -> a dry run (books nothing) -> `schedule install` -> `status`.
 
-## Config (env vars or `.env`, chmod 600)
-| Var | Required | Notes |
-|---|---|---|
-| `PBP_EMAIL`, `PBP_PASSWORD` | yes | `PLAYBYPOINT_EMAIL/PASSWORD` accepted as aliases |
-| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | no | Telegram notifier; no-op when unset |
-| `PBP_PLAYER_NAME` | no | default `Jane Doe` |
-| `PBP_DATA_DIR` | no | where `logs/ screenshots/ captures/ state/` go (default cwd) |
-| `PBP_ENV_FILE` | no | path of the env file (default `./.env`) |
-
-## Run
+## Everyday commands
 ```bash
-uv run pbp-bot                    # scheduled mode: picks program+date from today's ET weekday, BOOKS if $0.00
-uv run pbp-bot --dry-run          # everything up to Checkout, reads total, stops BEFORE Confirm
-uv run pbp-bot --capture          # + full DOM & screenshot of every step in captures/<run>/
-uv run pbp-bot --dry-run --date 2026-11-14 --program weekend   # test overrides
-uv run pbp-bot --until 00:10 --retry-seconds 20                 # retry window (defaults)
+uv run pbp-bot status                 # health, schedule, next runs, last results, errors
+uv run pbp-bot run --dry-run          # test up to checkout, stops before CONFIRM
+uv run pbp-bot schedule show|install|remove
+uv run pbp-bot set-password           # change the stored password
+uv run pbp-bot check-credentials      # test sign-in (prints no secrets)
 ```
-Exit code 0 = BOOKED / DRY_RUN_OK / ALREADY_BOOKED / nothing to do (Fri); 1 otherwise.
-Every run appends a `RESULT <STATUS> ...` line to `logs/pbp-bot.log`, saves
-`screenshots/<run>-<STATUS>.png` and sends a notification.
+`STATUS.md` (refreshed after every run) and `logs/pbp-bot.log` (rotating) sit in the project
+folder (or `[paths] data_dir`). Every run logs one line:
+`RESULT <STATUS> mode=<BOOK|DRY-RUN> program=<key> target=<date> total=<$> attempts=<n> detail=... screenshot=...`
 
-Statuses: `BOOKED`, `DRY_RUN_OK`, `ALREADY_BOOKED`, `NOT_OPEN_YET` (retried), `FULL`
-(never waitlists), `ABORT_UNSAFE` (total ≠ $0.00 or ≠ 1 session – nothing clicked), `ERROR` (retried).
+Statuses: `BOOKED`, `DRY_RUN_OK`, `ALREADY_BOOKED`, `NOT_OPEN_YET` (retried until
+`retry_until`), `FULL` (never waitlists), `ABORT_UNSAFE` (total not $0.00 or not 1 session -
+nothing clicked), `CONFIRM_CLICKED_UNVERIFIED` (check by hand; never retried), `ERROR` (retried),
+`NOTHING_TO_DO`.
 
-## Schedule (cron, ET)
+## Configuration
+See `config.example.toml` (every option explained). Secrets are never in it.
+
+| Secret | Where it can live (first match wins) |
+|---|---|
+| PlayByPoint password | env `PBP_PASSWORD` > OS keychain (`set-password`) > `.env` (`set-password --store env`) |
+| Telegram bot token (optional) | env `TELEGRAM_BOT_TOKEN` > keychain (`set-password --telegram`) > `.env` |
+
+Env overrides for settings: `PBP_EMAIL`, `PBP_PLAYER_NAME`, `PBP_DATA_DIR`, `PBP_CONFIG`,
+`PBP_ENV_FILE`, `TELEGRAM_CHAT_ID`, `PBP_KEYRING=off`.
+
+**Legacy env-only installs** (no `config.toml`, `PBP_EMAIL`/`PBP_PASSWORD` or the
+`PLAYBYPOINT_*` aliases set) keep working with the bundled `examples/patch-reef-open-play.toml`
+profile; they must set `PBP_PLAYER_NAME` (there is no built-in default player any more).
+
+## Keep the computer awake
+The scheduler can only run if the computer is on at the booking time.
+- Windows: allow wake timers (Power Options > Sleep > Allow wake timers). Laptops plugged in.
+- macOS: `sudo pmset repeat wakeorpoweron MTWRFSU 23:55:00`.
+- Linux: no suspend at that time; `loginctl enable-linger $USER` for user timers.
+
+## Development
+```bash
+uv run pytest -q
 ```
-CRON_TZ=America/New_York
-1 0 * * 6,0,1,2,3,4  cd /path/bot-playbypoint && /path/uv run pbp-bot --capture >> data/logs/cron.out 2>&1
-```
-(Sat, Sun, Mon, Tue, Wed → morning program +2 days; Thu → weekend program for Sat.)
+Code: `src/pbp_bot/` - `flow.py` (browser steps, the only CONFIRM click), `guards.py`,
+`idempotency.py`, `schedule.py`, `config.py`, `credentials.py`, `commands/`, `scheduler/`,
+`reporting/`. Specs: `SPEC.md`, `PLAN.md`, `STEPS.md`.
 
-## Safety
-- CONFIRM is clicked in exactly one place (`flow._confirm`), only after
-  `guards.check_confirm_allowed` sees every *Total charged* == `$0.00` and exactly 1 session.
-- Idempotency: site `lesson_attendances` for the target session + `state/booked.json`.
-- After CONFIRM the program data is reloaded to verify the booking exists.
-
-## Tests
-`uv run pytest -q`
-
-## Rollback
-- Stop: remove/comment the cron line (nothing else runs).
-- Code: `git checkout <previous-commit>` then `uv sync --frozen`.
+## Rollback / stop
+- Stop: `uv run pbp-bot schedule remove`.
+- Code: `git checkout <previous-commit>` then `uv sync`.
 - A wrong booking must be cancelled manually on playbypoint.com (the bot never cancels).

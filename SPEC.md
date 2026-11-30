@@ -1,37 +1,43 @@
-# SPEC – PlayByPoint auto-booking minion
+# SPEC - bot-playbypoint
 
-Source of truth: `STEPS.md`.
+Source of truth for the booking procedure: `STEPS.md`.
 
 ## Goal
-At 00:01 ET book Jane Doe into Patch Reef open play two days ahead, for free
-(member price $0.00), unattended on a Linux server, no PC dependency.
+At the club's booking time (e.g. 00:01 club time) book a configured player into one or
+more PlayByPoint programs `days_ahead` days ahead, only if free ($0.00), unattended, on
+the user's own computer (Windows, macOS, Linux) or a server.
 
-| Run day (ET, 00:01) | Program | Target |
-|---|---|---|
-| Sat | morning-open-play-mon-fri-7-30am-12pm | Mon |
-| Sun | morning | Tue |
-| Mon | morning | Wed |
-| Tue | morning | Thu |
-| Wed | morning | Fri |
-| Thu | weekend-open-play-7-30am-1pm | Sat |
-| Fri | – nothing – | |
+## v0.2 (shareable release) requirements
+1. **Generic config** (`config.toml`, example `config.example.toml`): account email, player
+   name, site URL, club timezone, book button text, programs (key, name, URL, target
+   weekdays, enabled), booking time, days ahead, retry window, price guard, Telegram chat id.
+   No personal or club values in code. Unknown keys are errors.
+2. **Credentials**: typed by the human only (getpass) via `pbp-bot set-password`; stored in
+   the OS keychain (`keyring`), fallback gitignored `.env` chmod 600. Lookup env > keychain >
+   .env. Never printed/logged (log redaction filter); status shows only the source.
+   AI agents must never handle the password (AGENTS.md).
+3. **Status at a glance**: `pbp-bot status` + `STATUS.md` regenerated every run (health,
+   programs, schedule, OS scheduler installed?, next runs, last run/booking, recent errors);
+   run history `state/runs.json`; rotating `logs/pbp-bot.log`.
+4. **Scheduling**: `pbp-bot schedule install|remove|show` for Task Scheduler, launchd,
+   systemd user timer / cron; club time converted to local time; setup.ps1 / setup.sh.
+5. **Backward compatibility**: no config.toml + env vars -> legacy mode with the bundled
+   example profile; same RESULT line format, statuses, exit codes, state files.
+   Exception: `PBP_PLAYER_NAME` is now required in legacy mode (no personal default in code).
 
-## Flow
-login (`/users/sign_in`) → program page → **BOOK THIS OPEN PLAY** → select player →
-Next → select target date card → Next → Checkout → read *Total charged* → CONFIRM.
-
-## Safety requirements
-1. **Hard stop**: click CONFIRM only if every *Total charged* value on the checkout
-   (summary row and footer) parses to exactly `$0.00` **and** exactly 1 session is in the summary.
-   Unparsable / missing = abort.
-2. **Idempotent**: skip if the program data (`lesson_attendances` for the target session)
-   or the local state file shows a booking for that date.
-3. Never join a waitlist (full cards are skipped).
+## Safety requirements (unchanged)
+1. **Hard stop**: click CONFIRM only if every *Total charged* value (summary row and footer)
+   parses to <= the price guard **and** exactly 1 session is in the summary. Guard default
+   is exactly `$0.00`; raising it needs `max_charge > 0` AND `allow_paid_bookings = true`,
+   ceiling $100, warning in every log/status. Unparsable / missing = abort.
+2. **Idempotent**: skip if the program data (`lesson_attendances`) or the local state file
+   shows a booking for that date.
+3. Never join a waitlist. CONFIRM clicked at most once per run, never retried afterwards.
 4. `--dry-run` goes up to Checkout, reads the total and stops before CONFIRM.
-5. Credentials only from env / `.env`; never logged or committed.
 
 ## Operational
-- Retry every ~20 s from 00:01 until 00:10 ET while the date is not yet selectable.
-- Each run: screenshot, log line (`logs/pbp-bot.log`, `RESULT ...`), Telegram note (no-op if unset).
-- `--capture`: full DOM + screenshot at every step (combinable with booking mode).
-- Overrides: `--date YYYY-MM-DD`, `--program morning|weekend`.
+- Retry every `retry_seconds` from the booking time until `retry_until` while not open.
+- Each run: screenshot, `RESULT <STATUS> mode= program= target= total= attempts= ...` log
+  line (format locked by tests; external monitors parse it), history record, STATUS.md,
+  optional Telegram note.
+- `--capture`: full DOM + screenshot at every step. Overrides: `--date`, `--program`.

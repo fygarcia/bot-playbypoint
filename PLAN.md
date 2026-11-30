@@ -1,20 +1,27 @@
 # PLAN
 
-1. Explore live site with headless Chromium (box, Linux) – done Nov 4 2026.
-   - Cloudflare challenge blocks Playwright's *headless shell*; full Chromium
-     (`channel="chromium"`, new headless) passes.
-   - Booking modal = React `ClinicStepper`, 3 panes (player / date / checkout), all
-     pre-rendered; active pane = `.TabStepperItem.active`. Modal root carries
-     `data-react-props` JSON with `sessions` and `lesson_attendances` (used for idempotency).
-2. Modules (`src/pbp_bot/`):
-   - `schedule.py` – pure weekday→program/target logic.
-   - `guards.py` – $0.00 hard stop.
-   - `idempotency.py` – site + local-state booking detection.
-   - `config.py` – env/.env loading (PBP_* canonical, PLAYBYPOINT_* aliases).
-   - `notifier.py` – Telegram or no-op.
-   - `flow.py` – Playwright steps, capture recorder, the single CONFIRM click.
-   - `cli.py` – args, retry loop, logging, notify.
-3. Tests: schedule, guards, idempotency, config, checkout DOM parsing.
-4. Live dry-runs both programs; Codex reviews (plan + safety).
-5. git → GitHub repo `fygarcia/bot-playbypoint`, main.
-6. Hand-off for server deploy (systemd timer).
+## v0.1 (Nov 4 2026) - done
+1. Explore live site with headless Chromium. Cloudflare blocks Playwright's *headless shell*;
+   full Chromium (`channel="chromium"`, new headless) passes. Booking modal = React
+   `ClinicStepper`, 3 panes; `data-react-props` JSON carries `sessions` and
+   `lesson_attendances` (idempotency).
+2. Modules: schedule, guards, idempotency, config, notifier, flow, cli. Tests. Codex review.
+3. Server deploy (home server, systemd timer). First live booking Nov 5 2026 ($0.00).
+
+## v0.2 (Nov 29 2026) - shareable, cross-platform
+- `config.py`: TOML config + env overrides + legacy mode; strict key validation; two-key
+  price guard (`parse_safety`).
+- `credentials.py`: keyring/.env storage and lookup order; no secret output.
+- `commands/`: `run` (default), `init`, `set-password`, `forget-password`,
+  `check-credentials`, `status`, `schedule`.
+- `scheduler/`: `windows.py` (task XML via schtasks, WakeToRun, InteractiveToken or
+  Password logon), `macos.py` (LaunchAgent plist), `linux.py` (systemd user timer with
+  club TZ in OnCalendar, cron fallback); `base.py` converts club time to local time and
+  warns on DST-rule mismatch.
+- `reporting/`: rotating log + redaction, run history, STATUS.md renderer.
+- Docs: AGENTS.md (AI agent install guide), CLAUDE.md -> AGENTS.md, README, config/env examples,
+  setup.sh / setup.ps1.
+- Tests: config, credentials (fake keyring), guard, status, next runs, scheduler artifacts,
+  CLI end-to-end with mocked browser, RESULT format lock.
+- Review: Codex (gpt-6-astra, high, read-only). Live check: `--dry-run` only.
+- Server copy: not redeployed by this change; see the redeploy checklist in the hand-off.

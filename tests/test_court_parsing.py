@@ -106,3 +106,33 @@ def test_find_booking_on_bookings_and_details_pages():
 def test_confirmation_number():
     assert P.confirmation_number("Booked Confirmation Number RESAABA34B098 Check in") == "RESAABA34B098"
     assert P.confirmation_number("no number") is None
+
+
+def test_is_reddish():
+    assert P.is_reddish("rgb(233, 84, 96)")
+    assert P.is_reddish("rgba(220, 53, 69, 1)")
+    assert not P.is_reddish("rgb(51, 51, 51)")
+    assert not P.is_reddish("rgb(114, 150, 194)")   # selected blue
+    assert not P.is_reddish("rgb(255, 255, 255)")
+    assert not P.is_reddish("")
+
+
+def test_odd_one_out_finds_the_selected_toggle():
+    items = [("PICKLEBALL 1", "ui button|blue"), ("PICKLEBALL 3", "ui button|white"),
+             ("PICKLEBALL 4", "ui button|white")]
+    assert P.odd_one_out(items) == "PICKLEBALL 1"
+    assert P.odd_one_out([("A", "x"), ("B", "y")]) is None          # ambiguous
+    assert P.odd_one_out([("A", "x"), ("B", "x"), ("C", "x")]) is None  # none selected
+    assert P.odd_one_out([("A", "x")]) is None
+
+
+def test_court_selection_ok():
+    four_before = [("PICKLEBALL 2", "sel"), ("PICKLEBALL 1", "n"), ("PICKLEBALL 3", "n"), ("PICKLEBALL 4", "n")]
+    four_after = [("PICKLEBALL 2", "n"), ("PICKLEBALL 1", "sel"), ("PICKLEBALL 3", "n"), ("PICKLEBALL 4", "n")]
+    assert P.court_selection_ok(four_before, four_after, "PICKLEBALL 1")
+    assert not P.court_selection_ok(four_before, four_before, "PICKLEBALL 1")
+    two_b = [("PICKLEBALL 1", "n"), ("PICKLEBALL 2", "sel")]
+    two_a = [("PICKLEBALL 1", "sel"), ("PICKLEBALL 2", "n")]
+    assert P.court_selection_ok(two_b, two_a, "PICKLEBALL 1")
+    assert not P.court_selection_ok(two_b, two_b, "PICKLEBALL 1")
+    assert P.court_selection_ok([("PICKLEBALL 3", "x")], [("PICKLEBALL 3", "x")], "Pickleball 3")

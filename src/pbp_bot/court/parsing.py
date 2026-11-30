@@ -242,3 +242,54 @@ def confirmation_number(text: str) -> str | None:
     """'Confirmation Number RESAABA34B098' -> 'RESAABA34B098'."""
     m = _CONFIRMATION.search(norm(text))
     return m.group(1) if m else None
+
+
+# --------------------------------------------------------------------------- button state
+_RGB = re.compile(r"rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)")
+
+
+def is_reddish(css_color: str | None) -> bool:
+    """'rgb(230, 80, 90)' -> True. Waitlist time buttons are drawn with a red outline/text."""
+    m = _RGB.search(css_color or "")
+    if not m:
+        return False
+    r, g, b = (int(x) for x in m.groups())
+    return r >= 170 and g <= 130 and b <= 140 and r - max(g, b) >= 60
+
+
+def odd_one_out(items: list[tuple[str, str]]) -> str | None:
+    """[(label, style signature), ...] -> the one label whose signature differs from all
+    the others (which must share one signature). That is the SELECTED button in a group
+    of toggle buttons. None when it cannot be told apart (then we refuse to book).
+    """
+    if len(items) == 1:
+        return None  # a lone button gives no contrast; the caller decides
+    counts: dict[str, int] = {}
+    for _, sig in items:
+        counts[sig] = counts.get(sig, 0) + 1
+    if len(counts) != 2:
+        return None
+    odd = [sig for sig, n in counts.items() if n == 1]
+    if len(odd) != 1 or (len(items) == 2):
+        # with two buttons both signatures occur once: ambiguous
+        return None
+    return next(label for label, sig in items if sig == odd[0])
+
+
+def court_selection_ok(before: list[tuple[str, str]], after: list[tuple[str, str]], chosen: str) -> bool:
+    """Is `chosen` the selected court after our click?
+
+    * one court listed: it is the only one that can be booked -> ok;
+    * three or more: it must be the odd one out;
+    * exactly two: its style must have swapped with the other button's.
+    """
+    if len(after) == 1:
+        return court_key(after[0][0]) == court_key(chosen)
+    if len(after) >= 3:
+        sel = odd_one_out(after)
+        return sel is not None and court_key(sel) == court_key(chosen)
+    b, a = dict(before), dict(after)
+    other = next((lb for lb in a if court_key(lb) != court_key(chosen)), None)
+    if other is None or chosen not in a or chosen not in b or other not in b:
+        return False
+    return a[chosen] != a[other] and a[chosen] == b[other] and a[other] == b[chosen]

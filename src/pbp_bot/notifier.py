@@ -1,4 +1,4 @@
-"""Pluggable notifier. Telegram when TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID are set, else no-op."""
+"""Pluggable notifier. Telegram when a bot token and chat id are configured, else no-op."""
 from __future__ import annotations
 
 import logging

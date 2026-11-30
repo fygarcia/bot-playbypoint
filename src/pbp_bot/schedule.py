@@ -1,58 +1,76 @@
-"""Pure date/program logic: which program to book and for which date.
+"""Pure date/program logic: which program(s) to book, for which date, and when runs happen.
 
-Rules (STEPS.md):
-  * Sat, Sun, Mon, Tue, Wed at 00:01 ET -> Morning Open Play, date = today + 2
-    (Sat->Mon, Sun->Tue, Mon->Wed, Tue->Thu, Wed->Fri)
-  * Thu at 00:01 ET -> Weekend Open Play, date = Saturday (today + 2)
-  * Fri -> nothing to book.
+Driven entirely by config:
+  * each enabled program lists the weekdays of the sessions you want (target_weekdays);
+  * the bot runs `days_ahead` days before each target day, at `booking_time` club time.
+
+Example (days_ahead=2, morning=Mon-Fri, weekend=Sat):
+  Sat/Sun/Mon/Tue/Wed runs -> morning session two days later; Thu run -> weekend (Sat);
+  Fri run -> nothing (no program targets Sunday).
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-ET = ZoneInfo("America/New_York")
-BASE = "https://app.playbypoint.com/programs/"
+from .config import Config, Program, parse_hhmm
+
+ET = ZoneInfo("America/New_York")  # kept for backward compatibility of imports
 
 
-@dataclass(frozen=True)
-class Program:
-    key: str
-    slug: str
-
-    @property
-    def url(self) -> str:
-        return BASE + self.slug
+def now_in(cfg: Config) -> datetime:
+    """Current time in the club's timezone (run days are club days, not PC days)."""
+    return datetime.now(cfg.tz)
 
 
-PROGRAMS = {
-    "morning": Program("morning", "morning-open-play-mon-fri-7-30am-12pm"),
-    "weekend": Program("weekend", "weekend-open-play-7-30am-1pm"),
-}
-
-# weekday() of the *run* day -> program key. Mon=0 ... Sun=6.
-RUN_DAY_PROGRAM = {5: "morning", 6: "morning", 0: "morning", 1: "morning", 2: "morning", 3: "weekend"}
-DAYS_AHEAD = 2
+def plan_all(cfg: Config, run_day: date) -> list[tuple[Program, date]]:
+    """Every (program, target date) to book on a run on `run_day` (may be empty)."""
+    target = run_day + timedelta(days=cfg.days_ahead)
+    return [(p, target) for p in cfg.enabled_programs() if target.weekday() in p.target_weekdays]
 
 
-def now_et() -> datetime:
-    return datetime.now(ET)
+def plan_for(cfg: Config, run_day: date) -> tuple[Program, date] | None:
+    """First (program, target) for `run_day`, or None if nothing to book."""
+    plans = plan_all(cfg, run_day)
+    return plans[0] if plans else None
 
 
-def plan_for(run_day: date) -> tuple[Program, date] | None:
-    """Return (program, target date) for a run on `run_day`, or None if nothing to book."""
-    key = RUN_DAY_PROGRAM.get(run_day.weekday())
-    if key is None:
-        return None
-    return PROGRAMS[key], run_day + timedelta(days=DAYS_AHEAD)
+def program_for_target(cfg: Config, target: date) -> Program:
+    """Program to use with a --date override: the enabled program that serves that weekday."""
+    for p in cfg.enabled_programs():
+        if target.weekday() in p.target_weekdays:
+            return p
+    raise SystemExit(f"no enabled program books {target:%A}s; pass --program explicitly")
 
 
-def program_for_target(target: date) -> Program:
-    """Infer the program from a target date (used with --date override): Sat/Sun -> weekend."""
-    return PROGRAMS["weekend" if target.weekday() >= 5 else "morning"]
+def run_weekdays(cfg: Config) -> list[int]:
+    """Club-time weekdays (0=Mon) on which the scheduler must start the bot."""
+    days = set()
+    for p in cfg.enabled_programs():
+        days.update((w - cfg.days_ahead) % 7 for w in p.target_weekdays)
+    return sorted(days)
+
+
+def next_runs(cfg: Config, now: datetime, count: int = 7) -> list[tuple[datetime, Program, date]]:
+    """The next `count` scheduled bookings: (run datetime in club tz, program, target date)."""
+    t = parse_hhmm(cfg.booking_time, "booking_time")
+    now = now.astimezone(cfg.tz)
+    out: list[tuple[datetime, Program, date]] = []
+    day = now.date()
+    for _ in range(60):  # look ahead up to ~2 months; plenty for any weekly rule
+        run_at = datetime(day.year, day.month, day.day, t.hour, t.minute, tzinfo=cfg.tz)
+        if run_at > now:
+            out.extend((run_at, p, tgt) for p, tgt in plan_all(cfg, day))
+            if len(out) >= count:
+                break
+        day += timedelta(days=1)
+    return out[:count]
 
 
 def card_labels(target: date) -> tuple[str, str]:
     """Labels used by the site's date step: month header 'November 2026' and card name 'Mon 09'."""
-    return target.strftime("%B %Y"), target.strftime("%a %d")
+    months = ["January", "February", "March", "April", "May", "June", "July", "August",
+              "September", "October", "November", "December"]
+    days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+    # Built by hand (not strftime) so a non-English OS locale can never change the labels.
+    return f"{months[target.month - 1]} {target.year}", f"{days[target.weekday()]} {target.day:02d}"

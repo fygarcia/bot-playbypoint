@@ -1,10 +1,11 @@
 [project]
 name = "bot-playbypoint"
-version = "0.1.0"
-description = "PlayByPoint open-play auto-booking minion"
+version = "0.2.0"
+description = "PlayByPoint auto-booker: books free open-play sessions the moment they open"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "keyring>=25",
     "playwright>=1.64.1",
     "python-dotenv>=1.2.4",
     "requests>=2.34.2",

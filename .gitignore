@@ -14,3 +14,10 @@ explore/
 __pycache__/
 *.pyc
 .pytest_cache/
+
+# local config / generated status (never commit)
+config.toml
+STATUS.md
+status.html
+*.tmp
+state/

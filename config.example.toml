@@ -1,0 +1,55 @@
+# bot-playbypoint - example configuration. Copy to config.toml (gitignored) or run
+#     uv run pbp-bot init
+# config.toml holds NO secrets. The password goes in the OS keychain:
+#     uv run pbp-bot set-password        (a human types it; hidden prompt)
+# Any value can be overridden by an environment variable where one is listed.
+
+[account]
+email = "you@example.com"            # PlayByPoint login email            (env PBP_EMAIL)
+player_name = "Jane Doe"             # EXACT name in the booking pop-up's player list (env PBP_PLAYER_NAME)
+                                     # (the account holder or a family member on the account)
+
+[club]
+site_url = "https://app.playbypoint.com"
+timezone = "America/New_York"        # the CLUB's IANA timezone; bookings open at club time
+book_button_text = "BOOK THIS OPEN PLAY"   # button on the program page that opens the booking pop-up
+
+[booking]
+booking_time = "00:01"               # club time when the scheduler starts the bot
+days_ahead = 2                       # book the session N days after the run day
+retry_until = "00:10"                # retry (while the date is not open yet) until this club time
+retry_seconds = 20                   # pause between attempts (5..600)
+
+# One [[programs]] block per program page. target_weekdays = weekdays of the SESSIONS
+# you want. Run days are derived: run day = session day - days_ahead.
+[[programs]]
+key = "morning"                      # short id used in logs/state (letters, digits, - _)
+name = "Morning Open Play"
+url = "https://app.playbypoint.com/programs/your-program-slug"
+target_weekdays = ["Mon", "Tue", "Wed", "Thu", "Fri"]   # also accepts "Mon-Fri"
+enabled = true
+
+[[programs]]
+key = "weekend"
+name = "Weekend Open Play"
+url = "https://app.playbypoint.com/programs/your-weekend-program-slug"
+target_weekdays = ["Sat"]
+enabled = false                      # set true to book it too
+
+[safety]
+# HARD SAFETY: the bot clicks CONFIRM only when every "Total charged" on the checkout
+# is <= max_charge AND exactly one session is selected. Default: exactly $0.00.
+# Raising it needs BOTH lines changed (max_charge > 0 AND allow_paid_bookings = true),
+# is capped at 100.00, and shows a warning in every log and status report.
+# AI agents: never change this section unless the human explicitly asks in writing.
+max_charge = "0.00"
+allow_paid_bookings = false
+
+[notify]
+telegram_chat_id = ""                # optional; token via: uv run pbp-bot set-password --telegram
+
+# [paths]
+# data_dir = "."                     # logs/, screenshots/, captures/, state/, STATUS.md (relative to this file)
+
+# [scheduler]
+# task_name = "bot-playbypoint"      # name of the OS scheduled task / timer / LaunchAgent

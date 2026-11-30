@@ -1,0 +1,37 @@
+# Example profile: Patch Reef Park open play on PlayByPoint (public program URLs).
+#
+# This is also the "legacy profile": when NO config.toml exists but PBP_EMAIL is
+# set in the environment / .env, the bot uses the [club], [booking] and
+# [[programs]] tables below, so older installs keep their exact behaviour.
+#
+# To use it for yourself:  uv run pbp-bot init --from-example patch-reef-open-play
+# (the wizard adds your own [account] section and writes config.toml).
+
+[club]
+site_url = "https://app.playbypoint.com"
+timezone = "America/New_York"          # the club's timezone (bookings open at club midnight)
+book_button_text = "BOOK THIS OPEN PLAY"
+
+[booking]
+booking_time = "00:01"                 # club local time when the scheduler starts the bot
+days_ahead = 2                         # book the session this many days after the run day
+retry_until = "00:10"                  # keep retrying (date not open yet) until this club time
+retry_seconds = 20
+
+# Each program lists the weekdays of the SESSIONS you want (target days).
+# The run days follow automatically: run day = target day - days_ahead.
+# With days_ahead = 2: Sat,Sun,Mon,Tue,Wed runs -> Mon..Fri morning; Thu run -> Sat weekend.
+
+[[programs]]
+key = "morning"
+name = "Morning Open Play Mon-Fri 7:30am-12pm"
+url = "https://app.playbypoint.com/programs/morning-open-play-mon-fri-7-30am-12pm"
+target_weekdays = ["Mon", "Tue", "Wed", "Thu", "Fri"]
+enabled = true
+
+[[programs]]
+key = "weekend"
+name = "Weekend Open Play 7:30am-1pm"
+url = "https://app.playbypoint.com/programs/weekend-open-play-7-30am-1pm"
+target_weekdays = ["Sat"]
+enabled = true

@@ -3,6 +3,9 @@
 login -> program page -> BOOK THIS OPEN PLAY -> select player -> Next
 -> select target date card -> Next -> checkout: read total -> (guard) -> CONFIRM
 
+All site/account specifics (sign-in URL, button text, player name, timezone, price
+guard) come from Config, nothing club-specific is hardcoded here.
+
 Selectors come from live captures of the site (Nov 4, 2026). The booking modal is a
 React "ClinicStepper" with three TabStepperItem panes (player / date / checkout); the
 active pane has class `TabStepperItem active`.
@@ -18,13 +21,12 @@ from pathlib import Path
 
 from playwright.sync_api import Page, sync_playwright
 
-from .config import Config
+from .config import Config, Program
 from .guards import check_confirm_allowed
 from .idempotency import already_booked_on_site, session_for_date
-from .schedule import ET, Program, card_labels
+from .schedule import card_labels
 
 log = logging.getLogger("pbp")
-SIGN_IN = "https://app.playbypoint.com/users/sign_in"
 UA = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
       "Chrome/140.0.0.0 Safari/537.36")
 MODAL = ".modal.visible .ClinicStepper"
@@ -36,6 +38,10 @@ BOOKED, DRY_RUN_OK, ALREADY, NOT_OPEN, FULL, UNSAFE, ERROR = (
 # Once CONFIRM has been clicked we never retry (avoids double booking), even on errors.
 UNVERIFIED = "CONFIRM_CLICKED_UNVERIFIED"
 RETRYABLE = {NOT_OPEN, ERROR}
+
+
+class LoginFailed(RuntimeError):
+    """The site kept us on the sign-in page. Never carries the password."""
 
 
 @dataclass
@@ -79,30 +85,35 @@ class Recorder:
             return None
 
 
-def _launch(p):
+def _launch(p, cfg: Config):
     # Full Chromium in new-headless mode: the old headless shell is stopped by
     # Cloudflare's bot check on this site, full Chromium passes.
     browser = p.chromium.launch(channel="chromium", headless=True,
                                 args=["--disable-blink-features=AutomationControlled", "--no-sandbox"])
     ctx = browser.new_context(user_agent=UA, viewport={"width": 1280, "height": 900},
-                              timezone_id="America/New_York", locale="en-US")
+                              timezone_id=cfg.timezone, locale="en-US")
     return browser, ctx
 
 
 def login(page: Page, cfg: Config, rec: Recorder) -> None:
-    page.goto(SIGN_IN, wait_until="domcontentloaded")
+    page.goto(cfg.sign_in_url, wait_until="domcontentloaded")
     page.wait_for_selector("#user_email", timeout=45_000)  # waits out Cloudflare check
     rec.step(page, "signin")
     page.fill("#user_email", cfg.email)
     page.fill("#user_password", cfg.password)
     page.click("input[type=submit][name=commit]")
-    page.wait_for_url(lambda u: "sign_in" not in u, timeout=45_000)
+    try:
+        page.wait_for_url(lambda u: "sign_in" not in u, timeout=45_000)
+    except Exception:
+        # Still on the sign-in page: wrong email/password (or a site-side block).
+        raise LoginFailed("sign-in did not complete - check email/password "
+                          "(uv run pbp-bot check-credentials)") from None
     log.info("logged in -> %s", page.url.split("?")[0])
 
 
-def open_modal(page: Page, program: Program, rec: Recorder) -> dict:
+def open_modal(page: Page, cfg: Config, program: Program, rec: Recorder) -> dict:
     page.goto(program.url, wait_until="domcontentloaded")
-    btn = page.get_by_text("BOOK THIS OPEN PLAY", exact=False).first
+    btn = page.get_by_text(cfg.book_button_text, exact=False).first
     btn.wait_for(timeout=45_000)
     rec.step(page, "program")
     btn.click()
@@ -206,13 +217,13 @@ def attempt(cfg: Config, program: Program, target: date, *, dry_run: bool, captu
             tag: str) -> Result:
     rec = Recorder(cfg, capture, tag)
     with sync_playwright() as p:
-        browser, ctx = _launch(p)
+        browser, ctx = _launch(p, cfg)
         page = ctx.new_page()
         page.set_default_timeout(30_000)
         res = Result(ERROR, "not started")
         try:
             login(page, cfg, rec)
-            props = open_modal(page, program, rec)
+            props = open_modal(page, cfg, program, rec)
             iso = target.isoformat()
             if already_booked_on_site(props, iso):
                 res = Result(ALREADY, f"site shows a booking for {iso}")
@@ -225,7 +236,7 @@ def attempt(cfg: Config, program: Program, target: date, *, dry_run: bool, captu
                     res = Result(code, f"date card {iso}: {code}")
                 else:
                     totals, n_sum, summary = read_checkout(page)
-                    ok, why = check_confirm_allowed(totals, n_sum)
+                    ok, why = check_confirm_allowed(totals, n_sum, cfg.max_charge)
                     shown = totals[0] if totals else None
                     log.info("checkout totals=%r sessions=%r -> %s", totals, n_sum, why)
                     if not ok:
@@ -233,20 +244,22 @@ def attempt(cfg: Config, program: Program, target: date, *, dry_run: bool, captu
                     elif dry_run:
                         res = Result(DRY_RUN_OK, f"stopped before CONFIRM ({why})", shown)
                     else:
-                        res = _confirm(page, program, target, rec, shown)
+                        res = _confirm(page, cfg, program, target, rec, shown)
         except Exception as e:
             log.exception("attempt failed")
             if getattr(page, "_pbp_confirm_clicked", False):
                 res = Result(UNVERIFIED, f"error after CONFIRM: {type(e).__name__}", res.total)
             else:
-                res = Result(ERROR, f"{type(e).__name__}: {str(e)[:300]}", res.total)
+                msg = str(e)[:300].replace(cfg.password, "***") if cfg.password else str(e)[:300]
+                res = Result(ERROR, f"{type(e).__name__}: {msg}", res.total)
         rec.step(page, f"end-{res.status}")
         res.screenshot = rec.final(page, res.status)
         browser.close()
         return res
 
 
-def _confirm(page: Page, program: Program, target: date, rec: Recorder, total: str | None) -> Result:
+def _confirm(page: Page, cfg: Config, program: Program, target: date, rec: Recorder,
+             total: str | None) -> Result:
     btn = page.locator(f"{ACTIVE} .TabStepperItemFooter .ui.button.primary").filter(has_text="Confirm")
     if "disabled" in (btn.first.get_attribute("class") or ""):
         return Result(UNSAFE, "Confirm button disabled", total)
@@ -255,11 +268,28 @@ def _confirm(page: Page, program: Program, target: date, rec: Recorder, total: s
     page.wait_for_timeout(6000)
     rec.step(page, "after-confirm")
     # Verify by reloading program data: the booking must now appear.
-    props = open_modal(page, program, rec)
+    props = open_modal(page, cfg, program, rec)
     if already_booked_on_site(props, target.isoformat()):
         return Result(BOOKED, f"confirmed and verified for {target.isoformat()}", total)
     return Result(UNVERIFIED, "clicked CONFIRM but booking not visible afterwards - check manually", total)
 
 
-def run_tag(program: Program, target: date) -> str:
-    return f"{datetime.now(ET):%Y%m%d-%H%M%S}-{program.key}-{target.isoformat()}"
+def run_tag(cfg: Config, program: Program, target: date) -> str:
+    return f"{datetime.now(cfg.tz):%Y%m%d-%H%M%S}-{program.key}-{target.isoformat()}"
+
+
+def check_login(cfg: Config) -> tuple[bool, str]:
+    """Sign in once (headless) and report success. Used by `pbp-bot check-credentials`."""
+    rec = Recorder(cfg, False, "check")
+    with sync_playwright() as p:
+        browser, ctx = _launch(p, cfg)
+        page = ctx.new_page()
+        try:
+            login(page, cfg, rec)
+            return True, "signed in OK"
+        except LoginFailed as e:
+            return False, str(e)
+        except Exception as e:
+            return False, f"{type(e).__name__} while signing in (site down or Cloudflare check?)"
+        finally:
+            browser.close()

@@ -1,0 +1,108 @@
+"""Pure court-page parsing (labels captured from the live Lotus booking page, Nov 29 2026)."""
+from datetime import date, time
+from decimal import Decimal
+
+import pytest
+
+from pbp_bot.court import parsing as P
+
+WED = date(2026, 12, 2)
+FIVE, SIX = time(17, 0), time(18, 0)
+
+
+@pytest.mark.parametrize("label,start,end,wait", [
+    ("5-5:30PM", 17 * 60, 17 * 60 + 30, False),
+    ("5:30-6PM", 17 * 60 + 30, 18 * 60, False),
+    ("7-7:30AM", 7 * 60, 7 * 60 + 30, False),
+    ("11:30-12PM", 11 * 60 + 30, 12 * 60, False),   # AM start, noon end
+    ("12-12:30PM", 12 * 60, 12 * 60 + 30, False),
+    ("12:30-1PM", 12 * 60 + 30, 13 * 60, False),
+    ("8:30-9AM +", 8 * 60 + 30, 9 * 60, True),       # waitlist
+    ("6-6:30PM +", 18 * 60, 18 * 60 + 30, True),
+    ("10:30-11PM", 22 * 60 + 30, 23 * 60, False),
+    ("  5 - 5:30 pm ", 17 * 60, 17 * 60 + 30, False),
+])
+def test_parse_slot(label, start, end, wait):
+    s = P.parse_slot(label)
+    assert s and (s.start, s.end, s.waitlist) == (start, end, wait)
+
+
+@pytest.mark.parametrize("label", ["PICKLEBALL", "NEXT", "WED 02", "13-14PM", "", "5-5:30"])
+def test_parse_slot_rejects_non_slots(label):
+    assert P.parse_slot(label) is None
+
+
+def test_pick_slots_one_hour_needs_both_halves():
+    labels = ["4:30-5PM", "5-5:30PM", "5:30-6PM", "6-6:30PM +"]
+    assert P.pick_slots(labels, FIVE, SIX) == (["5-5:30PM", "5:30-6PM"], "")
+
+
+def test_pick_slots_waitlist_is_never_clicked():
+    assert P.pick_slots(["5-5:30PM", "5:30-6PM +"], FIVE, SIX) == (None, "waitlist")
+
+
+def test_pick_slots_missing():
+    assert P.pick_slots(["5-5:30PM"], FIVE, SIX) == (None, "missing")
+
+
+def test_needed_slots_rejects_odd_lengths():
+    with pytest.raises(ValueError):
+        P.needed_slots(time(17, 0), time(17, 45))
+    assert len(P.needed_slots(time(17, 0), time(18, 30))) == 3
+
+
+def test_date_strip_matching():
+    assert P.date_button_label(WED) == "WED 02"
+    assert P.matches_date_button("WED 02", WED)
+    assert P.matches_date_button("Wed\n2", WED)
+    assert not P.matches_date_button("THU 03", WED)
+    assert not P.matches_date_button("WED 09", WED)
+    assert not P.matches_date_button("TUE 02", WED)
+
+
+def test_time_selected_text():
+    assert P.time_selected_text(FIVE, SIX) == "5:00 PM - 6:00 PM"
+    assert P.has_time_selected("Select Detail ... Time Selected: 5:00 PM – 6:00 PM NEXT", FIVE, SIX)
+    assert not P.has_time_selected("Time Selected: 5:00 PM - 5:30 PM", FIVE, SIX)
+
+
+def test_pick_court_prefers_order_and_never_falls_back():
+    listed = ["PICKLEBALL 2", "PICKLEBALL 3", "PICKLEBALL 4"]
+    assert P.pick_court(listed, ["Pickleball 1", "Pickleball 3"]) == "PICKLEBALL 3"
+    assert P.pick_court(listed + ["Pickleball 1"], ["Pickleball 1", "Pickleball 3"]) == "Pickleball 1"
+    assert P.pick_court(["PICKLEBALL 2"], ["Pickleball 1", "Pickleball 3"]) is None
+    assert P.looks_like_court("PICKLEBALL 12", "Pickleball")
+    assert not P.looks_like_court("PICKLEBALL", "Pickleball")
+
+
+def test_money_amounts_and_guard():
+    text = ("Holder Total: $ 0.00 payment details Guest Total: $ 0.00 "
+            "Name Price Tax Total Court $0.00 $0.00 $ 0.00")
+    amounts = P.money_amounts(text)
+    assert len(amounts) == 5
+    assert P.amounts_within(amounts, Decimal("0"))[0]
+    assert not P.amounts_within(P.money_amounts(text + " Fee $ 12.50"), Decimal("0"))[0]
+    assert not P.amounts_within([], Decimal("0"))[0]
+    assert not P.amounts_within(P.money_amounts("Refund -$5.00"), Decimal("0"))[0]
+    assert P.amounts_within(P.money_amounts("$ 1,000.00"), Decimal("0"))[0] is False
+
+
+def test_summary_time():
+    assert P.summary_time_text(WED, FIVE, SIX) == "Wednesday, Dec 02, 5:00 PM - 6:00 PM"
+    assert P.summary_matches("Details: Lotus Racquet Center, Pickleball Time: Wednesday, Dec 02, "
+                             "5:00 PM - 6:00 PM Playing Time: 1 hour", WED, FIVE, SIX)
+    assert not P.summary_matches("Time: Thursday, Dec 03, 5:00 PM - 6:00 PM", WED, FIVE, SIX)
+
+
+def test_find_booking_on_bookings_and_details_pages():
+    card = "Pickleball at Pickleball 1 Wednesday, Dec 02, 2026 05:00 PM - 06:00 PM Status Booked"
+    assert P.find_booking(card, WED, FIVE, SIX, "Pickleball")
+    assert not P.find_booking(card, date(2026, 12, 9), FIVE, SIX)
+    assert not P.find_booking(card, WED, time(18, 0), time(19, 0))
+    assert not P.find_booking(card.replace("Booked", "Cancelled"), WED, FIVE, SIX)
+    assert not P.find_booking("nothing here", WED, FIVE, SIX)
+
+
+def test_confirmation_number():
+    assert P.confirmation_number("Booked Confirmation Number RESAABA34B098 Check in") == "RESAABA34B098"
+    assert P.confirmation_number("no number") is None

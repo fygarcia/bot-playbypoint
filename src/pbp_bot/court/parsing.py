@@ -1,0 +1,244 @@
+"""Pure parsing helpers for the court booking page (no Playwright, fully unit-tested).
+
+Everything here works on the *accessible names / visible text* captured from the live
+Lotus Racquet Center booking page (walkthrough of Nov 29, 2026):
+
+  date strip     buttons 'SUN 29', 'MON 30', 'TUE 01', 'WED 02'  (today .. today+4)
+  time slots     30-minute buttons '5-5:30PM', '5:30-6PM', '11:30-12PM'; a trailing ' +'
+                 ('8:30-9AM +', red outline) marks a WAITLIST slot - never clicked
+  time selected  'Time Selected: 5:00 PM - 6:00 PM'
+  courts         'PICKLEBALL 2' (CSS uppercase; the DOM may say 'Pickleball 2')
+  checkout       'Time: Wednesday, Dec 02, 5:00 PM - 6:00 PM' and '$ 0.00' amounts
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from datetime import date, time
+from decimal import Decimal
+
+from ..guards import parse_money
+
+DAY_ABBR = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"]          # index == weekday()
+DAY_FULL = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+MONTH_ABBR = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+SLOT_MINUTES = 30  # the site sells courts in 30-minute buttons
+
+
+def norm(text: str | None) -> str:
+    """Collapse whitespace (incl. non-breaking spaces / newlines) to single spaces."""
+    return " ".join((text or "").replace("\xa0", " ").split())
+
+
+# --------------------------------------------------------------------------- date strip
+def date_button_label(target: date) -> str:
+    """The date-strip button for `target`, e.g. 'WED 02'. Built by hand: locale-proof."""
+    return f"{DAY_ABBR[target.weekday()]} {target.day:02d}"
+
+
+def matches_date_button(label: str, target: date) -> bool:
+    """True when a date-strip button label ('WED 02', 'Wed\\n2') is the target day.
+
+    Weekday + day-of-month is unambiguous because the strip only spans five days.
+    """
+    m = re.fullmatch(r"([A-Za-z]{3})\s*0?(\d{1,2})", norm(label))
+    return bool(m) and m.group(1).upper() == DAY_ABBR[target.weekday()] and int(m.group(2)) == target.day
+
+
+# --------------------------------------------------------------------------- time slots
+@dataclass(frozen=True)
+class Slot:
+    """One 30-minute time button."""
+
+    label: str        # accessible name exactly as on the page
+    start: int        # minutes after midnight
+    end: int          # minutes after midnight (1440 = midnight at the end of the day)
+    waitlist: bool    # trailing '+': only a waitlist is offered -> never click
+
+
+_SLOT = re.compile(r"^(\d{1,2})(?::(\d{2}))?\s*-\s*(\d{1,2})(?::(\d{2}))?\s*([AaPp])\.?[Mm]\.?\s*(\+)?$")
+
+
+def _to_minutes(h: int, m: int, pm: bool) -> int:
+    return (h % 12 + (12 if pm else 0)) * 60 + m
+
+
+def parse_slot(label: str) -> Slot | None:
+    """'5-5:30PM' -> Slot(start=17:00, end=17:30). None when it is not a time button.
+
+    Only the END carries AM/PM ('11:30-12PM' = 11:30 AM to noon), so the start's half of
+    the day is the one that makes the slot a sane positive length (<= 2 hours).
+    """
+    text = norm(label)
+    m = _SLOT.match(text)
+    if not m:
+        return None
+    sh, sm, eh, em = int(m.group(1)), int(m.group(2) or 0), int(m.group(3)), int(m.group(4) or 0)
+    if not (1 <= sh <= 12 and 1 <= eh <= 12 and sm < 60 and em < 60):
+        return None
+    end = _to_minutes(eh, em, m.group(5).lower() == "p")
+    if end == 0:
+        end = 24 * 60  # '11:30-12AM' ends at midnight
+    for start_pm in (m.group(5).lower() == "p", m.group(5).lower() != "p"):
+        start = _to_minutes(sh, sm, start_pm)
+        if 0 < end - start <= 120:
+            return Slot(text, start, end, waitlist=bool(m.group(6)))
+    return None
+
+
+def minutes(t: time) -> int:
+    return t.hour * 60 + t.minute
+
+
+def needed_slots(start: time, end: time) -> list[tuple[int, int]]:
+    """[(start, end), ...] 30-minute pieces covering start..end (e.g. 17:00-18:00 -> 2)."""
+    a, b = minutes(start), minutes(end) or 24 * 60
+    if b <= a or (b - a) % SLOT_MINUTES:
+        raise ValueError(f"{start:%H:%M}-{end:%H:%M} is not a whole number of 30-minute slots")
+    return [(m, m + SLOT_MINUTES) for m in range(a, b, SLOT_MINUTES)]
+
+
+def pick_slots(labels: list[str], start: time, end: time) -> tuple[list[str] | None, str]:
+    """Choose the buttons to click for start..end.
+
+    Returns (labels in time order, "") on success, or (None, reason) where reason is
+    "missing" (a needed slot is not listed) or "waitlist" (listed only as a waitlist '+').
+    """
+    slots = {}
+    for lb in labels:
+        s = parse_slot(lb)
+        if s:
+            # A real button wins over a waitlist twin with the same time, never the reverse.
+            if (s.start, s.end) not in slots or slots[(s.start, s.end)].waitlist:
+                slots[(s.start, s.end)] = s
+    out = []
+    for piece in needed_slots(start, end):
+        s = slots.get(piece)
+        if s is None:
+            return None, "missing"
+        if s.waitlist:
+            return None, "waitlist"
+        out.append(s.label)
+    return out, ""
+
+
+def fmt_12h(mins: int, pad_hour: bool = False) -> str:
+    """1020 -> '5:00 PM' ('05:00 PM' with pad_hour)."""
+    h, m = divmod(mins % (24 * 60), 60)
+    h12 = h % 12 or 12
+    return f"{h12:02d}:{m:02d} {'PM' if h >= 12 else 'AM'}" if pad_hour else f"{h12}:{m:02d} {'PM' if h >= 12 else 'AM'}"
+
+
+def time_selected_text(start: time, end: time) -> str:
+    """The confirmation the page prints once both slots are chosen: '5:00 PM - 6:00 PM'."""
+    return f"{fmt_12h(minutes(start))} - {fmt_12h(minutes(end) or 24 * 60)}"
+
+
+def has_time_selected(page_text: str, start: time, end: time) -> bool:
+    """True when the page text says 'Time Selected: 5:00 PM - 6:00 PM' (dash-agnostic)."""
+    t = re.sub(r"\s*[-–—]\s*", " - ", norm(page_text))
+    return f"Time Selected: {time_selected_text(start, end)}".lower() in t.lower()
+
+
+# --------------------------------------------------------------------------- courts
+def court_key(name: str) -> str:
+    """'PICKLEBALL  1' / 'Pickleball 1' -> 'pickleball 1' (CSS uppercase is cosmetic)."""
+    return norm(name).lower()
+
+
+def pick_court(available: list[str], preferences: list[str]) -> str | None:
+    """First preferred court that is listed. Returns the page's own label, or None.
+
+    Never falls back to a court that is not in the preference list.
+    """
+    by_key = {court_key(a): a for a in available}
+    for want in preferences:
+        if court_key(want) in by_key:
+            return by_key[court_key(want)]
+    return None
+
+
+def looks_like_court(label: str, sport: str) -> bool:
+    """'PICKLEBALL 3' is a court button for sport 'Pickleball' ('Pickleball' alone is the type)."""
+    return re.fullmatch(rf"{re.escape(sport.lower())}\s+\d+", court_key(label)) is not None
+
+
+# --------------------------------------------------------------------------- checkout
+_AMOUNT = re.compile(r"-?\s*\$\s*-?\s*\d[\d,]*(?:\.\d{1,2})?")
+
+
+def money_amounts(text: str) -> list[str]:
+    """Every '$ 0.00'-style amount in the checkout text, in page order.
+
+    The guard requires ALL of them (per-player totals, price, tax, total columns) to be
+    within the limit, so no single paid line can slip through. Negative / odd amounts
+    are returned as-is and then fail parse_money (unsafe).
+    """
+    return [norm(m.group(0)) for m in _AMOUNT.finditer(norm(text))]
+
+
+def amounts_within(amounts: list[str], max_charge: Decimal) -> tuple[bool, str]:
+    """(ok, why). ok only when at least one amount exists and every one is <= max_charge."""
+    if not amounts:
+        return False, "no price found on checkout"
+    for a in amounts:
+        v = parse_money(a)
+        if v is None or v > max_charge:
+            return False, f"checkout amount {a!r} is above the guard ${max_charge:.2f} or unreadable"
+    return True, f"all {len(amounts)} checkout amounts <= ${max_charge:.2f}"
+
+
+def summary_time_text(target: date, start: time, end: time) -> str:
+    """Checkout summary 'Time:' value, e.g. 'Wednesday, Dec 02, 5:00 PM - 6:00 PM'."""
+    return (f"{DAY_FULL[target.weekday()]}, {MONTH_ABBR[target.month - 1]} {target.day:02d}, "
+            f"{time_selected_text(start, end)}")
+
+
+def summary_matches(text: str, target: date, start: time, end: time) -> bool:
+    t = re.sub(r"\s*[-–—]\s*", " - ", norm(text)).lower()
+    return summary_time_text(target, start, end).lower() in t
+
+
+# --------------------------------------------------------------------------- bookings
+def _date_tokens(target: date) -> list[str]:
+    """Ways a booking card / confirmation page may print the target date."""
+    mon = MONTH_ABBR[target.month - 1]
+    return [f"{mon} {target.day:02d}", f"{mon} {target.day}", target.isoformat(),
+            f"{target.month:02d}/{target.day:02d}", f"{target.month}/{target.day}/"]
+
+
+def _time_patterns(start: time, end: time) -> list[str]:
+    a, b = minutes(start), minutes(end) or 24 * 60
+    return [f"{fmt_12h(a, True)} - {fmt_12h(b, True)}", f"{fmt_12h(a)} - {fmt_12h(b)}"]
+
+
+def find_booking(text: str, target: date, start: time, end: time, sport: str = "") -> bool:
+    """True when the page text (My Bookings / reservation details) shows a booking for
+    target date + start..end, not cancelled.
+
+    Looks at a window of text around every occurrence of the time range
+    ('05:00 PM - 06:00 PM') and requires the target date within it.
+    """
+    t = re.sub(r"\s*[-–—]\s*", " - ", norm(text))
+    low = t.lower()
+    for pat in _time_patterns(start, end):
+        i = low.find(pat.lower())
+        while i >= 0:
+            window = low[max(0, i - 200): i + len(pat) + 120]
+            dated = any(tok.lower() in window for tok in _date_tokens(target))
+            cancelled = "cancelled" in window or "canceled" in window
+            right_sport = not sport or sport.lower() in window
+            if dated and right_sport and not cancelled:
+                return True
+            i = low.find(pat.lower(), i + 1)
+    return False
+
+
+_CONFIRMATION = re.compile(r"Confirmation\s+Number\s*:?\s*([A-Z0-9-]{4,})", re.I)
+
+
+def confirmation_number(text: str) -> str | None:
+    """'Confirmation Number RESAABA34B098' -> 'RESAABA34B098'."""
+    m = _CONFIRMATION.search(norm(text))
+    return m.group(1) if m else None

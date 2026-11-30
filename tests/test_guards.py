@@ -28,3 +28,18 @@ def test_guard_requires_one_session():
     assert not check_confirm_allowed(["$ 0.00"], 0)[0]
     assert not check_confirm_allowed(["$ 0.00"], 2)[0]
     assert not check_confirm_allowed(["$ 0.00"], None)[0]
+
+
+def test_guard_default_is_exactly_zero():
+    from decimal import Decimal
+    assert not check_confirm_allowed(["$ 0.01"], 1)[0]
+    assert not check_confirm_allowed(["$ 0.01"], 1, Decimal("0"))[0]
+
+
+def test_guard_with_explicit_paid_limit():
+    from decimal import Decimal
+    lim = Decimal("5.00")
+    assert check_confirm_allowed(["$ 5.00", "$ 5.00"], 1, lim)[0]
+    assert not check_confirm_allowed(["$ 5.01"], 1, lim)[0]
+    assert not check_confirm_allowed(["free"], 1, lim)[0]       # unparsable stays unsafe
+    assert not check_confirm_allowed(["$ 1.00"], 2, lim)[0]     # still exactly one session

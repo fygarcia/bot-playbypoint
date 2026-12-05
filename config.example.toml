@@ -62,7 +62,7 @@ enabled = false                      # set true to book it too
 # retry_seconds = 20
 # # email_env = "PBP_PARTNER_EMAIL"  # defaults shown; email = "..." also accepted (non-secret)
 # # password_env = "PBP_PARTNER_PASSWORD"
-# # bookings_url = "https://app.playbypoint.com/play"   # page listing your bookings (idempotency)
+# # bookings_url = "https://app.playbypoint.com/account/reservations"   # page listing your bookings (idempotency; this is the default, then the club home page as fallback)
 #
 # [[profiles]]
 # name = "kid"

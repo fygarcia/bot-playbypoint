@@ -225,8 +225,12 @@ def _time_patterns(start: time, end: time) -> list[str]:
 
 
 def find_booking(text: str, target: date, start: time, end: time, sport: str = "") -> bool:
-    """True when the page text (My Bookings / reservation details) shows a booking for
-    target date + start..end that is not cancelled.
+    """True when the page text (bookings list / reservation details) shows a booking for
+    target date + start..end that is not cancelled. An empty list simply returns False.
+
+    /account/reservations card (Dec 2026): 'RESERVATION Paid Lotus Racquet Center » Pickleball 1
+    Wed, Dec 02 05:00 PM - 06:00 PM Booked FG GP Details' (no year; other clubs' and lessons'
+    cards are on the same page, hence the sport check; a wrong match errs on the safe side).
 
     Live card text (Nov 2026): 'RESERVATION Pickleball at Pickleball 1 Wednesday,
     December 2, 2026 05:00 PM - 06:00 PM PLAYERS F G PAYMENT Paid STATUS Booked'.
@@ -250,6 +254,21 @@ def find_booking(text: str, target: date, start: time, end: time, sport: str = "
                 continue
             return True
     return False
+
+
+# Markers that the bookings LIST itself is on screen (not just the site chrome). The sidebar
+# link 'Bookings' is on every page, so that word alone proves nothing; the list heading does.
+#   /account/reservations (Dec 2026): heading 'Reservations' (+ ALL / UNPAID / PAID tabs)
+#   club home page iframe:            section 'My Bookings'
+#   empty list (some pages):          'No upcoming bookings'
+_BOOKINGS_HEADING = re.compile(
+    r"\b(?:my\s+bookings|my\s+reservations|reservations|(?:no\s+)?upcoming\s+bookings|no\s+bookings)\b", re.I)
+
+
+def bookings_page_ready(text: str) -> bool:
+    """True when the page text shows the bookings list heading ('Reservations', 'My Bookings',
+    'No upcoming bookings'). An empty list is still 'ready': it is a valid empty result."""
+    return _BOOKINGS_HEADING.search(norm(text)) is not None
 
 
 _CONFIRMATION = re.compile(r"Confirmation\s+Number\s*:?\s*([A-Z0-9-]{4,})", re.I)

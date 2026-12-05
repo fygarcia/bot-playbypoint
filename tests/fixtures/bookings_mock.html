@@ -1,0 +1,47 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>bookings mock (OFFLINE imitation of app.playbypoint.com/account/reservations)</title>
+<style>
+  #dlg { position: fixed; inset: 0; background: rgba(0,0,0,.6); z-index: 1000; display: flex; align-items: center; justify-content: center; }
+  #dlg .card { background: #fff; padding: 24px; position: relative; width: 400px; }
+</style></head>
+<body>
+<!-- Query switches: modal=later|xonly|esc  list=reservations|mybookings|bookings-h|none  empty  booking  cancelled -->
+<nav id="side"><a href="#">Clubs</a> <button type="button">Bookings</button> <a href="#">Wallet</a> <button>Profile</button></nav>
+<main id="main"></main>
+<script>
+  const q = new URLSearchParams(location.search);
+  window.started = false;          // would be the 'Start' onboarding button: must NEVER be clicked
+  window.closedHow = null;
+  const kind = q.get('list') || 'reservations';
+  const main = document.getElementById('main');
+  setTimeout(() => {               // the list renders a moment after load
+    if (kind === 'none' && !q.has('empty')) return;   // unreadable page: no list heading at all
+    let h = '';
+    if (kind === 'reservations') h = '<h2>Reservations</h2><div>ALL UNPAID PAID</div><a>View history</a>';
+    if (kind === 'mybookings')   h = '<h2>My Bookings</h2><a>View All</a>';
+    if (kind === 'bookings-h')   h = '<h2>Bookings</h2>';
+    let body = '';
+    if (q.has('empty')) body = '<p>No upcoming bookings</p>';
+    if (q.has('booking')) {
+      body = '<div>RESERVATION Paid Lotus Racquet Center » Pickleball 1 Wed, Dec 02 05:00 PM - 06:00 PM ' +
+             (q.has('cancelled') ? 'Cancelled' : 'Booked') + ' FG GP Details</div>' +
+             '<div>RESERVATION Paid Lotus Racquet Center » Pickleball 3 Wed, Dec 09 07:00 PM - 08:00 PM Booked FG Details</div>';
+    }
+    main.innerHTML = h + body;
+  }, 300);
+  const m = q.get('modal');
+  if (m) setTimeout(() => {        // the onboarding dialog shows up about a second after load
+    const d = document.createElement('div');
+    d.id = 'dlg'; d.setAttribute('role', 'dialog'); d.setAttribute('aria-modal', 'true');
+    d.innerHTML = '<div class="card"><span>You\'re all set for Lotus Racquet Center!</span>' +
+      (m === 'xonly' || m === 'later' ? '<button type="button" aria-label="Close" data-testid="profile-onboarding-close">x</button>' : '') +
+      '<button type="button" id="start">Start</button>' +
+      (m === 'later' ? '<span id="later">Maybe later</span>' : '') + '</div>';
+    document.body.appendChild(d);
+    d.querySelector('#start').onclick = () => { window.started = true; d.remove(); };
+    const later = d.querySelector('#later'); if (later) later.onclick = () => { window.closedHow = 'later'; d.remove(); };
+    const x = d.querySelector('[aria-label=Close]'); if (x) x.onclick = () => { window.closedHow = 'x'; d.remove(); };
+    document.addEventListener('keydown', e => { if (e.key === 'Escape') { window.closedHow = 'esc'; d.remove(); } });
+  }, 600);
+</script>
+</body></html>

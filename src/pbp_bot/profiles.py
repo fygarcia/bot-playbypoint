@@ -71,7 +71,17 @@ class Profile:
         return f"{self.cfg.site_url.rstrip('/')}/book/{self.court.facility}"
 
     def bookings_url(self) -> str:
-        return self.court.bookings_url or f"{self.cfg.site_url.rstrip('/')}/play"
+        """The page listing the account's bookings: what the sidebar 'Bookings' button opens
+        (verified live Dec 5 2026), unless the profile names another page."""
+        return self.court.bookings_url or f"{self.cfg.site_url.rstrip('/')}/account/reservations"
+
+    def bookings_urls(self) -> list:
+        """Pages to try, in order, for the bookings check: the main one, then (only when the
+        profile did not set its own URL) the club home page with its 'My Bookings' section."""
+        urls = [self.bookings_url()]
+        if not self.court.bookings_url:
+            urls.append(f"{self.cfg.site_url.rstrip('/')}/play")
+        return urls
 
     def has_credentials(self) -> bool:
         return bool(self.cfg.email and self.cfg.password)

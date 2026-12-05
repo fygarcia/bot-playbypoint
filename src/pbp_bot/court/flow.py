@@ -1,6 +1,6 @@
 """Court reservation browser flow (headless Playwright/Chromium). One `attempt()` = one pass:
 
-  login -> (dismiss 'Maybe later') -> My Bookings check (idempotency)
+  login -> (close on-site dialogs) -> bookings-list check (idempotency)
   -> /book/<facility>  step 1: date strip -> type (Pickleball) -> 30-min slots -> court
   -> NEXT  step 2: number of players -> ADD PLAYERS -> Guest Player -> rename -> Save
   -> NEXT  step 3: checkout: uncheck 'Smart Selection | Next Available Court',
@@ -27,6 +27,7 @@ from playwright.sync_api import Page, sync_playwright
 
 from ..flow import (ALREADY, BOOKED, DRY_RUN_OK, ERROR, FULL, NOT_OPEN, UNSAFE, UNVERIFIED,
                     LoginFailed, Recorder, Result, _launch, login)
+from ..modals import dismiss_overlays
 from . import parsing as P
 
 log = logging.getLogger("pbp")
@@ -201,22 +202,8 @@ def _is_next(b: dict) -> bool:
     return re.match(r"^next\b", _name(b), re.I) is not None
 
 
-def dismiss_welcome(page: Page) -> None:
-    """Close the post-login 'You're all set' dialog (Start / Maybe later) if it shows.
-    It lives in the club iframe (greenfield.playbypoint.com/club/<id>), so check every frame."""
-    for fr in page.frames:
-        try:
-            btn = fr.get_by_role("button", name=re.compile(r"^\s*maybe later\s*$", re.I))
-            if btn.count() and btn.first.is_visible():
-                btn.first.click()
-                _pause(page, 600)
-                log.info("dismissed the 'Maybe later' dialog")
-        except Exception as e:  # cosmetic; never fail a booking on it
-            log.debug("maybe-later check skipped: %s", e)
-
-
 class BookingsUnreadable(RuntimeError):
-    """The My Bookings list could not be read: we do not book blind (retried as ERROR)."""
+    """The bookings list could not be read: we do not book blind (retried as ERROR)."""
 
 
 def _frames_text(page: Page) -> str:
@@ -230,32 +217,93 @@ def _frames_text(page: Page) -> str:
     return " ".join(parts)
 
 
-def already_booked(page: Page, prof, target: date, timeout_ms: int = 30_000) -> bool:
-    """Idempotency: does the account's 'My Bookings' list already show this date + time?
+_HEADING = re.compile(r"^\s*(my\s+)?bookings\s*$", re.I)
 
-    Verified live (Nov 29 2026): https://app.playbypoint.com/play renders the club page
-    inside an iframe (greenfield.playbypoint.com/club/<id>) with a 'My Bookings' section:
-    'Pickleball at Pickleball 1 Wednesday, December 2, 2026 05:00 PM - 06:00 PM ... STATUS Booked'.
-    It renders slowly, so poll until the section appears. If it never does, raise
-    BookingsUnreadable instead of risking a second booking for the same slot.
+
+def _has_bookings_heading(page: Page) -> bool:
+    """A real HEADING element reading 'Bookings' / 'My Bookings' (the sidebar link with the
+    same label is a button/link, so it does not count)."""
+    for fr in page.frames:
+        try:
+            if fr.is_detached():
+                continue
+            for h in fr.get_by_role("heading").all():
+                if _HEADING.match(h.inner_text(timeout=2000) or ""):
+                    return True
+        except Exception:
+            continue
+    return False
+
+
+def _primary_ready(page: Page, text: str) -> bool:
+    """/account/reservations is rendered: list heading text ('Reservations', 'My Bookings',
+    'No upcoming bookings') or a 'Bookings' heading element."""
+    return P.bookings_page_ready(text) or _has_bookings_heading(page)
+
+
+def _club_home_ready(page: Page, text: str) -> bool:
+    """Club home page: only the 'My Bookings' section counts (it is absent when empty)."""
+    return "my bookings" in text.lower()
+
+
+def _read_bookings_page(page: Page, url: str, ready, timeout_ms: int) -> str | None:
+    """Open `url` and return the page text once the bookings list has rendered and settled,
+    or None when the list heading (`ready(page, text)`) never shows up.
+
+    The list can render a moment after its heading, and an empty list is just a heading, so
+    "no booking found" is only trusted after the text stayed identical across two reads
+    1.5 s apart. Late pop-ups are closed while we wait (they would not change the text
+    but would block any later click).
     """
-    c = prof.court
-    url = prof.bookings_url()
     page.goto(url, wait_until="domcontentloaded")
+    dismiss_overlays(page, wait_ms=1500)
     waited, text = 0, ""
     while waited <= timeout_ms:
         text = _frames_text(page)
-        if "my bookings" in text.lower():
-            _pause(page, 1500)          # let the cards finish rendering, then read again
-            text = _frames_text(page)
+        if ready(page, text):
             break
+        dismiss_overlays(page, wait_ms=0)
         _pause(page, 1000)
         waited += 1000
     else:
-        raise BookingsUnreadable(f"'My Bookings' not found on {url.split('?')[0]} - not booking blind")
-    found = P.find_booking(text, target, c.start, c.end, c.sport)
-    log.info("bookings check %s: %s", url.split("?")[0], "booking found" if found else "no booking for target")
-    return found
+        return None
+    stable = 0
+    for _ in range(8):
+        _pause(page, 1500)
+        dismiss_overlays(page, wait_ms=0)
+        now = _frames_text(page)
+        stable = stable + 1 if now == text else 0
+        text = now
+        if stable >= 2:
+            break
+    return text
+
+
+def already_booked(page: Page, prof, target: date, timeout_ms: int = 25_000) -> bool:
+    """Idempotency: does the account's bookings list already show this date + time?
+
+    Pages (prof.bookings_urls()), verified live with Felipe's account (Dec 5 2026):
+      * https://app.playbypoint.com/account/reservations - what the sidebar 'Bookings' button
+        opens. Cards: 'RESERVATION Paid Lotus Racquet Center » Pickleball 1 Wed, Dec 02
+        05:00 PM - 06:00 PM Booked'. With nothing booked it is just the headings
+        'Reservations ALL UNPAID PAID View history ...' - a VALID EMPTY LIST.
+      * https://app.playbypoint.com/play - club home iframe with a 'My Bookings' section
+        (absent when empty, so there it only counts when the section is present). Fallback.
+    The first page that renders its list decides. If none does, raise BookingsUnreadable:
+    never book blind, a second booking for the same slot could cost money.
+    """
+    c = prof.court
+    main = prof.bookings_url()
+    for url in prof.bookings_urls():
+        ready = _primary_ready if url == main else _club_home_ready
+        text = _read_bookings_page(page, url, ready, timeout_ms)
+        if text is None:
+            log.warning("bookings list not shown on %s", url.split("?")[0])
+            continue
+        found = P.find_booking(text, target, c.start, c.end, c.sport)
+        log.info("bookings check %s: %s", url.split("?")[0], "booking found" if found else "no booking for target")
+        return found
+    raise BookingsUnreadable(f"bookings list not found on {main.split('?')[0]} - not booking blind")
 
 
 # --------------------------------------------------------------------------- step 1
@@ -476,7 +524,7 @@ def attempt(prof, target: date, *, dry_run: bool, capture: bool, tag: str) -> Re
         res = Result(ERROR, "not started")
         try:
             login(page, cfg, rec)
-            dismiss_welcome(page)
+            dismiss_overlays(page, wait_ms=3000)  # first-visit dialog shows ~1 s after login
             booked = already_booked(page, prof, target)
             rec.step(page, "bookings")
             if booked:
@@ -484,7 +532,7 @@ def attempt(prof, target: date, *, dry_run: bool, capture: bool, tag: str) -> Re
                                       f"{P.time_selected_text(c.start, c.end)}")
             else:
                 page.goto(prof.booking_url(), wait_until="domcontentloaded")
-                dismiss_welcome(page)
+                dismiss_overlays(page, wait_ms=1500)
                 w = Widget(page, rec)
                 w.locate()
                 rec.step(page, "booking-page")

@@ -31,7 +31,8 @@ _NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 COMMON_KEYS = {"name", "kind", "enabled", "email", "email_env", "password_env",
                "days_ahead", "booking_time", "retry_until", "retry_seconds"}
 OPEN_PLAY_KEYS = {"player_name", "url", "program_name", "target_weekdays", "book_button_text"}
-COURT_KEYS = {"facility", "sport", "weekdays", "start", "end", "courts", "guests", "bookings_url"}
+COURT_KEYS = {"facility", "sport", "weekdays", "start", "end", "courts", "guests", "bookings_url",
+              "fallback_any_court"}
 PROFILE_KEYS = COMMON_KEYS | OPEN_PLAY_KEYS | COURT_KEYS
 
 
@@ -47,6 +48,7 @@ class CourtSpec:
     courts: tuple              # preference order, e.g. ("Pickleball 1", "Pickleball 3")
     guests: tuple = ()         # guest player names added next to the account holder
     bookings_url: str = ""     # page listing the account's bookings ("" = site default)
+    fallback_any_court: bool = False  # True: when no preferred court is listed, take any other listed court
 
     @property
     def players(self) -> int:
@@ -176,9 +178,12 @@ def parse_court(name: str, raw: dict) -> CourtSpec:
     url = str(raw.get("bookings_url", "")).strip()
     if url and not url.startswith("https://"):
         raise ConfigError(f"profile {name!r}: bookings_url must start with https://")
+    fallback = raw.get("fallback_any_court", False)
+    if not isinstance(fallback, bool):
+        raise ConfigError(f"profile {name!r}: fallback_any_court must be true or false")
     return CourtSpec(facility=facility, sport=str(raw.get("sport", "Pickleball")).strip(),
                      weekdays=parse_weekdays(raw.get("weekdays", [])), start=start, end=end,
-                     courts=courts, guests=guests, bookings_url=url)
+                     courts=courts, guests=guests, bookings_url=url, fallback_any_court=fallback)
 
 
 def build_profiles(cfg: Config, raw_profiles: list, env_value, dot: dict) -> tuple:

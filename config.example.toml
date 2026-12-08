@@ -54,6 +54,8 @@ enabled = false                      # set true to book it too
 # start = "17:00"                    # club time, 30-minute steps
 # end = "18:00"
 # courts = ["Pickleball 1", "Pickleball 3"]   # preference order; nothing else is booked
+# fallback_any_court = false         # true: when none of `courts` is listed, book any other
+#                                    # listed court instead (price guard still applies: $0.00 only)
 # guests = ["Guest Name"]            # added as guest players (players = 1 + guests)
 # days_ahead = 4                     # Sat 07:00 run -> the next Wednesday
 # booking_time = "07:00"             # Lotus courts unlock at 7:00 AM Eastern (day listed

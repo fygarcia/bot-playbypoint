@@ -136,3 +136,24 @@ def test_countdown_instead_of_slots_is_not_open_yet(prof, monkeypatch):
     res, seen = _run(prof, monkeypatch, dry_run=False, query="?countdown")
     assert res.status == "NOT_OPEN_YET", res.detail
     assert "06h49m58s" in res.detail and seen == {}
+
+
+def test_fallback_any_court_books_other_court_when_preferred_missing(prof, monkeypatch):
+    from dataclasses import replace
+    prof.court = replace(prof.court, fallback_any_court=True)
+    res, _ = _run(prof, monkeypatch, query="?courts=2,4,5")
+    assert res.status == "DRY_RUN_OK" and "PICKLEBALL 2" in res.detail.upper(), res.detail
+
+
+def test_fallback_any_court_keeps_preference_order(prof, monkeypatch):
+    from dataclasses import replace
+    prof.court = replace(prof.court, fallback_any_court=True)
+    res, _ = _run(prof, monkeypatch, query="?courts=2,3,4")
+    assert res.status == "DRY_RUN_OK" and "PICKLEBALL 3" in res.detail.upper(), res.detail
+
+
+def test_fallback_any_court_paid_checkout_still_aborts(prof, monkeypatch):
+    from dataclasses import replace
+    prof.court = replace(prof.court, fallback_any_court=True)
+    res, seen = _run(prof, monkeypatch, dry_run=False, query="?courts=6&price=12.50")
+    assert res.status == "ABORT_UNSAFE" and seen == {}

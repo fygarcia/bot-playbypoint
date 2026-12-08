@@ -171,3 +171,16 @@ def test_booking_countdown():
     assert P.booking_countdown("BOOKING FOR THIS DAY WILL OPEN IN: 0 h : 5 m : 3 s") == "00h05m03s"
     assert P.booking_countdown("Booking for this day will open in:") == "countdown"
     assert P.booking_countdown("Select Time 5-5:30PM 5:30-6PM") is None
+
+
+def test_pick_court_fallback_any_takes_lowest_other_court():
+    prefs = ["Pickleball 1", "Pickleball 3"]
+    # preferred courts still win, in preference order
+    assert P.pick_court(["PICKLEBALL 6", "PICKLEBALL 3"], prefs, fallback_any=True) == "PICKLEBALL 3"
+    assert P.pick_court(["PICKLEBALL 6", "PICKLEBALL 3", "Pickleball 1"], prefs, fallback_any=True) == "Pickleball 1"
+    # none preferred: lowest-numbered other court
+    assert P.pick_court(["PICKLEBALL 6", "PICKLEBALL 4"], prefs, fallback_any=True) == "PICKLEBALL 4"
+    assert P.pick_court(["PICKLEBALL 6"], prefs, fallback_any=True) == "PICKLEBALL 6"
+    # default (option off) keeps the old behaviour: nothing else is booked
+    assert P.pick_court(["PICKLEBALL 6"], prefs) is None
+    assert P.pick_court([], prefs, fallback_any=True) is None

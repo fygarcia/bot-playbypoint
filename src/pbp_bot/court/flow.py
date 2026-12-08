@@ -14,7 +14,8 @@ the frame that holds the booking widget.
 Safety (mirrors the open-play flow):
   * BOOK is clicked once, only after every check passed and only when not dry-run;
     the page is flagged BEFORE the click so any later error is never retried;
-  * waitlist slots ('+') are never clicked; only the configured courts are booked;
+  * waitlist slots ('+') are never clicked; only the configured courts are booked
+    (unless the profile sets fallback_any_court = true: then any other listed court);
   * any amount above the price guard ($0.00 by default) aborts with ABORT_UNSAFE.
 """
 from __future__ import annotations
@@ -356,12 +357,16 @@ def select_date_time_court(w: Widget, prof, target: date) -> tuple[str | None, s
         return UNSAFE, f"page does not confirm 'Time Selected: {want}' after clicking {picked}", ""
     w.rec.step(w.page, "time-selected")
 
-    # Court: only a court from the preference list, never another one.
+    # Court: only a court from the preference list, unless the profile opts in to
+    # fallback_any_court (then any other listed, enabled court is a backup).
     def courts():
         return [b for b in w.buttons() if P.looks_like_court(_name(b), c.sport) and not b["disabled"]]
     before = courts()
     names = [_name(b) for b in before]
-    chosen = P.pick_court(names, list(c.courts))
+    chosen = P.pick_court(names, list(c.courts), fallback_any=c.fallback_any_court)
+    if chosen is not None and P.court_key(chosen) not in {P.court_key(x) for x in c.courts}:
+        log.info("fallback court: none of %s listed, using %s (fallback_any_court)",
+                 ", ".join(c.courts), chosen)
     if chosen is None:
         return NO_COURT, f"none of {', '.join(c.courts)} offered for {want} (listed: {', '.join(names) or 'none'})", ""
     pre = [(_name(b), b["sig"]) for b in before]

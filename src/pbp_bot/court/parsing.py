@@ -150,15 +150,24 @@ def court_key(name: str) -> str:
     return norm(name).lower()
 
 
-def pick_court(available: list[str], preferences: list[str]) -> str | None:
+def pick_court(available: list[str], preferences: list[str], fallback_any: bool = False) -> str | None:
     """First preferred court that is listed. Returns the page's own label, or None.
 
-    Never falls back to a court that is not in the preference list.
+    Without `fallback_any` it never falls back to a court that is not in the preference
+    list. With `fallback_any` (profile option fallback_any_court = true) and no preferred
+    court listed, it returns another listed court: the lowest court number first.
+    `available` only holds enabled (bookable) court buttons; the price guard at checkout
+    still refuses anything above $0.00.
     """
     by_key = {court_key(a): a for a in available}
     for want in preferences:
         if court_key(want) in by_key:
             return by_key[court_key(want)]
+    if fallback_any and available:
+        def number(label: str) -> tuple[int, str]:
+            m = re.search(r"(\d+)\s*$", court_key(label))
+            return (int(m.group(1)) if m else 10**6, court_key(label))
+        return sorted(available, key=number)[0]
     return None
 
 

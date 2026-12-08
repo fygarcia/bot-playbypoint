@@ -177,3 +177,15 @@ def test_bundled_court_example_loads(monkeypatch, tmp_path):
     cfg = load_config(config_file=None, need_secrets=False)
     p = cfg.profile("partner")
     assert p.court.facility == "lotus-racquet-center" and p.cfg.days_ahead == 4
+
+
+def test_fallback_any_court_option(tmp_path):
+    from pbp_bot.config import ConfigError, load_config
+    p = tmp_path / "config.toml"
+    p.write_text(COURT)
+    assert load_config(config_file=str(p), need_secrets=False).profile("partner").court.fallback_any_court is False
+    p.write_text(COURT + "fallback_any_court = true\n")
+    assert load_config(config_file=str(p), need_secrets=False).profile("partner").court.fallback_any_court is True
+    p.write_text(COURT + 'fallback_any_court = "yes"\n')
+    with pytest.raises(ConfigError, match="fallback_any_court"):
+        load_config(config_file=str(p), need_secrets=False)
